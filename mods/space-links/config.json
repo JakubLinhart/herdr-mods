@@ -1,0 +1,9 @@
+{
+  "check_seconds": 2,
+  "rules": [
+    { "name": "Jira", "pattern": "https://[\\w.-]+\\.atlassian\\.net/(?:browse/|jira/[^\\s]*?selectedIssue=)([A-Z][A-Z0-9]+-\\d+)", "label": "$1" },
+    { "name": "Confluence", "pattern": "https://[\\w.-]+\\.atlassian\\.net/wiki/(?:spaces/([\\w~-]+)/pages/\\d+(?:/([^\\s?#)\\]>\"']+))?|x/[\\w-]+)[^\\s)\\]>\"']*", "label": "$1 $2" },
+    { "name": "GitHub PR", "pattern": "https://github\\.com/([\\w.-]+/[\\w.-]+)/pull/(\\d+)", "label": "$1#$2" },
+    { "name": "Slack", "pattern": "https://[\\w-]+\\.slack\\.com/(?:archives|messages)/([A-Z0-9]+)(?:/p(\\d+))?[^\\s)\\]>\"']*", "label": "$1" }
+  ]
+}

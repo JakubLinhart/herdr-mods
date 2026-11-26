@@ -1,0 +1,3 @@
+# Herdr regenerates these in every mod folder (`herdr-app types`)
+gpui-kit.d.ts
+jsconfig.json
