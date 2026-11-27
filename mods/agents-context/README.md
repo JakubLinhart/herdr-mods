@@ -14,6 +14,9 @@ exited cleanly, from the last 4 weeks, by space. Each row can copy its session i
 a new tab in its space (or a space of the same name, or a new one) and folder, running
 `claude --resume <id>`. Reopen is greyed out when the folder no longer exists.
 
+The search box keeps rows whose title, folder, space, session id or how it closed contain every
+word typed, ignoring case. **All weeks** loads every week file instead of the last 4.
+
 Each close is one line in `data/agents-context/closed-<ISO week>.jsonl`, so a write touches only
 this week's file and nothing else reads them. Files are never edited or deleted; a session's
 latest line wins. Inactive sessions (restore candidates) keep their labels and aren't listed

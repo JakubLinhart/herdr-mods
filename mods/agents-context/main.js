@@ -207,7 +207,7 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
-    if (props()?.closed) return;
+    if (props()?.closed) { this.closedPopup = new ClosedPopup(); this.closedPopup.makeInput(); return; }
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -498,8 +498,12 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
-    // ??=: a hot reload keeps the copy without running init() again.
-    if (props()?.closed) return (this.closedPopup ??= new ClosedPopup()).render(t, cx);
+    // A hot reload keeps the copy without running init() again, and its popup is the old class's:
+    // replace it (its search box then comes from reload's spawn).
+    if (props()?.closed) {
+      if (!(this.closedPopup instanceof ClosedPopup)) this.closedPopup = new ClosedPopup();
+      return this.closedPopup.render(t, cx);
+    }
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
