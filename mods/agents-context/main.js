@@ -2,7 +2,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, checking, exec, notify } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, appHome, readTextFile, checking, exec, notify } from "herdr";
 import * as fs from "fs/promises";
 import { ClosedLog, ClosedPopup, openClosed, SESSION_ID } from "./closed.js";
 
@@ -56,12 +56,29 @@ function readUsage(text) {
     if (!u || e.isSidechain || e.message.model === "<synthetic>") continue;
     if (!out) {
       const used = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-      out = { used, model: e.message.model, last: Date.parse(e.timestamp), ttl: null };
+      out = { used, model: e.message.model, fast: u.speed === "fast", last: Date.parse(e.timestamp), ttl: null };
     }
     if (u.cache_creation?.ephemeral_1h_input_tokens > 0) { out.ttl = 3600; break; }
     if (u.cache_creation?.ephemeral_5m_input_tokens > 0) { out.ttl = 300; break; }
   }
   return out;
+}
+
+// List prices come from spaces-cost's cost.json, read as a file: mods can't import each other,
+// and a file is there even when spaces-cost isn't running, unlike shared state it would publish.
+const PRICES = () => `${appHome()}/mods/spaces-cost/cost.json`;
+const usd = (v) => (v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`); // as spaces-cost shows it
+
+// What the next prompt would cost: while warm the context is read from the cache; once cold
+// it is written into the cache again, at the write rate of the lifetime the session uses.
+// Null when cost.json couldn't be read or has no price for the model.
+function nextTurn(c, cfg) {
+  const base = cfg?.models?.[c.model];
+  if (!base) return null;
+  const p = base.long && c.used > base.long.over ? base.long : base;
+  const scale = (c.fast ? cfg.fastMultiplier ?? 1 : 1) / 1e6;
+  const write = (c.ttl ?? 300) >= 3600 ? cfg.cacheWrite1h : cfg.cacheWrite5m;
+  return { warm: c.used * p.cacheRead * scale, cold: c.used * p.input * write * scale };
 }
 
 function find(node, id) {
@@ -201,7 +218,7 @@ export default class Agents extends View {
     this.migratingPins = new Set();
     // Also ticks the cache countdown: time passing is the one change nothing announces.
     cx.timer.every(30000, (cx) => cx.notify());
-    this.ctx = new Map(); // address -> { pct, last, ttl }
+    this.ctx = new Map(); // address -> { used, model, fast, last, ttl, size, pct }
     this.seen = new Map(); // address -> { key, pid: Claude's, shell: the shell's pid }
     this.paths = new Map(); // session id -> transcript path
     this.usages = new Map(); // transcript path -> { next: first unread line, u: newest usage }
@@ -246,6 +263,8 @@ export default class Agents extends View {
     let u;
     try { u = await this.usage(file); } catch { return; }
     if (!u) return;
+    // Reread at each turn end, so an edited cost.json shows without a reload; one small file.
+    try { this.prices = JSON.parse((await readTextFile(PRICES())) ?? "null") ?? this.prices; } catch { /* keep the last */ }
     // Show the cache straight away; the % follows once the window is known (a first probe takes seconds).
     const known = this.ctx.get(k.address);
     this.ctx.set(k.address, { ...u, size: known?.size ?? null, pct: known?.size ? Math.round((100 * u.used) / known.size) : null });
@@ -315,16 +334,23 @@ export default class Agents extends View {
   }
 
   // Second line of a Claude row: context bar and %, then the prompt cache: time left while
-  // warm (red in its last fifth), or how long it has been cold.
+  // warm (red in its last fifth), or how long it has been cold. From that last fifth on, also
+  // what the next prompt costs once cold: the number worth acting on before it goes.
   ctxLine(t, a, now, indent) {
     const c = this.ctx.get(a.address);
     if (!c) return null;
     const pct = c.pct;
     const age = c.last ? now - c.last : null;
     const ttl = (c.ttl ?? 300) * 1000;
-    const cold = age != null && age > ttl;
+    // `last` isn't updated mid-turn (refresh skips working terminals), but a working turn keeps
+    // the cache warm, so a long turn must not read as cold.
+    const busy = a.status === "working";
+    const cold = !busy && age != null && age > ttl;
+    const cost = nextTurn(c, this.prices);
+    const near = !busy && age != null && age > ttl * 0.8;
+    const wake = cost && near ? usd(cost.cold) : null;
     const pctColor = pct == null ? t.dim : pct >= 80 ? t.blocked : pct >= 50 ? t.foreground : t.muted;
-    const cacheColor = age == null || cold ? t.dim : age > ttl * 0.8 ? t.blocked : t.working;
+    const cacheColor = age == null || cold ? t.dim : near ? t.blocked : t.working;
     const life = ttl >= 3600000 ? "1h" : "5m";
     const cache = age == null ? "–" : cold ? `cold ${duration(age)}` : `${duration(ttl - age)} left`;
     const width = pct == null ? 0 : Math.min(100, Math.max(0, pct));
@@ -336,9 +362,12 @@ export default class Agents extends View {
       .gap(8)
       .items_center()
       .text_size(11)
-      .tooltip(`Context ${pct ?? "?"}%${c.size ? ` of ${Math.round(c.size / 1000)}k` : ""} · cache ${life} · last API call ${age == null ? "none yet" : duration(age) + " ago"}`)
+      .tooltip(`Context ${pct ?? "?"}%${c.size ? ` of ${Math.round(c.size / 1000)}k` : ""} · cache ${life} · last API call ${age == null ? "none yet" : duration(age) + " ago"}` +
+        (cost ? ` · next prompt ${usd(cost.warm)} warm, ${usd(cost.cold)} cold (list prices)`
+          : this.prices ? ` · no price for ${c.model} in spaces-cost/cost.json` : " · spaces-cost/cost.json couldn't be read"))
       .child(div().flex_1().h(3).rounded(2).bg(t.border).child(div().h(3).rounded(2).bg(pctColor).w(`${width}%`)))
       .child(div().flex_none().text_color(pctColor).child(pct == null ? "?" : `${pct}%`))
+      .when(Boolean(wake), (el) => el.child(div().flex_none().text_color(cold ? t.foreground : t.blocked).child(wake)))
       .child(div().flex_none().w(58).text_right().text_color(cacheColor).child(cache));
   }
 
@@ -758,6 +787,19 @@ export default class Agents extends View {
       }
     }
 
+    // Header summary over the live Claude terminals: how many caches are warm, and what the next
+    // prompt in each cold one would cost. A model without a price adds "+?" rather than $0.
+    // A working terminal counts as warm, as in ctxLine.
+    const live = new Map(all.filter((k) => k.state === "live").map((k) => [k.address, k.status]));
+    const caches = [...this.ctx].filter(([address, c]) => live.has(address) && c.last);
+    const isCold = ([address, c]) => live.get(address) !== "working" && now - c.last > (c.ttl ?? 300) * 1000;
+    const warmCount = caches.filter((e) => !isCold(e)).length;
+    const coldOnes = caches.filter(isCold).map(([, c]) => nextTurn(c, this.prices));
+    const wakeAll = coldOnes.reduce((sum, x) => sum + (x?.cold ?? 0), 0);
+    const summary = caches.length
+      ? `${warmCount} warm${coldOnes.length ? ` · wake ${usd(wakeAll)}${coldOnes.some((x) => !x) ? "+?" : ""}` : ""}`
+      : null;
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -775,7 +817,15 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            .child(h_flex().gap(8).items_center()
+              .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+              .when(Boolean(summary), (el) => el.child(
+                div()
+                  .id("ag-cache")
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .tooltip(`Claude prompt caches: ${warmCount} of ${caches.length} warm; the first prompt in the ${coldOnes.length} cold ones writes their context to the cache again (list prices)`)
+                  .child(summary))))
             .child(h_flex().gap(10).items_center()
               .child(
                 div()
