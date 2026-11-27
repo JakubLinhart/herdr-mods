@@ -16,7 +16,7 @@ const TRAILING = /[.,;:!?)\]}>'"`*]+$/;
 
 function compile(config) {
   return (config.rules ?? []).flatMap((r) => {
-    try { return [{ name: r.name, label: r.label ?? "", re: new RegExp(r.pattern, "g") }]; }
+    try { return [{ name: r.name, label: r.label ?? "", url: r.url, re: new RegExp(r.pattern, "g") }]; }
     catch { return []; }
   });
 }
@@ -28,7 +28,11 @@ function cleanLabel(text, url) {
   return s || url.replace(/^https?:\/\//, "");
 }
 
-const labelFor = (rule, m, url) => cleanLabel(rule.label.replace(/\$(\d)/g, (_, n) => m[+n] ?? ""), url);
+const fill = (template, m) => template.replace(/\$(\d)/g, (_, n) => m[+n] ?? "");
+const labelFor = (rule, m, url) => cleanLabel(fill(rule.label, m), url);
+// A rule with `url` builds the link from what it matched (`gh pr close <n> -R <repo>` names a PR
+// without printing its URL); without one, the match is the URL.
+const urlFor = (rule, m) => rule.url ? fill(rule.url, m) : m[0].replace(TRAILING, "");
 
 // A long URL hard-wrapped by the program (Claude Code wraps at the terminal width)
 // is split over lines: join a full-width line ending in a URL with the next line's first word.
@@ -39,17 +43,62 @@ const labelFor = (rule, m, url) => cleanLabel(rule.label.replace(/\$(\d)/g, (_, 
 // was printed at, so after a resize (opening the side panel) one wider old line would make no
 // newer line count as full and leave their URLs cut.
 const NEAR = 50;
+// Claude Code's diff view wraps at its own width, narrower than the terminal, so the full-width test
+// below never sees it. It splits mid-word and starts each continuation with the line's marker under
+// the marker column ("  26 +…/herdr-mo" then "     +ds)"), so a diff line followed by that is a wrap
+// whatever its width. Its own width is the widest line of the diff it's in (diffs of other widths
+// can sit close by): a shorter line ended there.
+const DIFF_HEAD = /^(\s*\d+ )([ +-])/;
+function diffWidth(lines, i, gutter) {
+  const pad = " ".repeat(gutter);
+  const inDiff = (l) => l !== undefined && (DIFF_HEAD.test(l) || (l.startsWith(pad) && " +-".includes(l[gutter] ?? "x")));
+  let a = i, b = i;
+  while (inDiff(lines[a - 1])) a--;
+  while (inDiff(lines[b + 1])) b++;
+  return Math.max(...lines.slice(a, b + 1).map((l) => l.length));
+}
+// Tool output ("  ⎿  " and the lines indented under it) is the same: its own width, split mid-word
+// (".../mews-j" then "s/pull/45318"), so the word-length test doesn't apply. When it's collapsed,
+// "… +66 lines" follows the last line shown, and a URL ending that line at full width may go on in
+// the hidden lines, so it counts as cut.
+const COLLAPSED = /^\s*… \+\d+ lines?\b/;
+function toolBlocks(lines) {
+  const at = new Array(lines.length).fill(null);
+  let block = null;
+  lines.forEach((l, i) => {
+    const start = /^\s*⎿\s+/.exec(l);
+    if (start) block = { pad: " ".repeat(start[0].length), width: 0 };
+    else if (block && !l.startsWith(block.pad)) block = null;
+    if (block) { at[i] = block; block.width = Math.max(block.width, l.length); }
+  });
+  return at;
+}
 function unwrap(text) {
   const lines = text.split("\n");
   const widthAt = (i) => Math.max(0, ...lines.slice(Math.max(0, i - NEAR), i + NEAR + 1).map((l) => l.length));
+  const tool = toolBlocks(lines);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
-    while (i + 1 < lines.length && /https?:\/\/\S+$/.test(line) && lines[i].length >= widthAt(i) - 1) {
+    const head = DIFF_HEAD.exec(line);
+    if (head) {
+      const cont = " ".repeat(head[1].length) + head[2];
+      const width = diffWidth(lines, i, head[1].length);
+      while (i + 1 < lines.length && lines[i].length >= width && lines[i + 1].startsWith(cont) && !DIFF_HEAD.test(lines[i + 1])) {
+        line += lines[++i].slice(cont.length);
+      }
+      out.push(line);
+      continue;
+    }
+    while (i + 1 < lines.length && /https?:\/\/\S+$/.test(line)) {
+      const block = tool[i];
+      const split = block && tool[i + 1] === block && lines[i].length >= block.width;
+      if (split && COLLAPSED.test(lines[i + 1])) { line += "…"; break; }
+      if (!split && lines[i].length < widthAt(i) - 1) break;
       const next = /^(\s*)([\w\-._~:/?#\[\]@!$&'()*+,;=%]+)(.*)$/.exec(lines[i + 1]);
       if (!next) break;
       const word = /\S+$/.exec(line)[0].length + /^\S*/.exec(lines[i + 1].slice(next[1].length))[0].length;
-      if (word <= lines[i].length - next[1].length) break;
+      if (!split && word <= lines[i].length - next[1].length) break;
       line += next[2];
       i++;
       if (next[3]) { out.push(line); line = next[3]; }
@@ -67,7 +116,7 @@ function extract(text, rules) {
     for (const m of flat.matchAll(rule.re)) {
       // Claude Code shortens long lines with "…": that URL is cut, not real.
       if (m[0].includes("…") || flat[m.index + m[0].length] === "…") continue;
-      const url = m[0].replace(TRAILING, "");
+      const url = urlFor(rule, m);
       found.push({ url, rule: rule.name, label: labelFor(rule, m, url) });
     }
   }
@@ -105,7 +154,9 @@ function dropClosedSpaces() {
   setShared(STATE, state);
 }
 
-export function merge(found, manual) {
+// `restore`: a dismissed URL found again comes back. Asking for it (adding by hand, Scan) says the
+// person wants it; the timer only keeps a removed link from returning on its own.
+export function merge(found, manual, restore = manual) {
   const state = loadState(), now = Date.now();
   let changed = false;
   for (const [space, list] of found) {
@@ -114,7 +165,7 @@ export function merge(found, manual) {
     const dismissed = new Set(entry.dismissed);
     const added = [];
     for (const f of list) {
-      if (known.has(f.url) || (!manual && dismissed.has(f.url))) continue;
+      if (known.has(f.url) || (!restore && dismissed.has(f.url))) continue;
       known.add(f.url);
       added.push({ ...f, at: now, ...(manual ? { manual: true } : {}) });
     }
@@ -124,7 +175,7 @@ export function merge(found, manual) {
     // are rejoined by unwrap() and ones shortened with "…" are skipped by extract().
     state.spaces[space] = {
       items: [...added, ...entry.items],
-      dismissed: manual ? entry.dismissed.filter((u) => !known.has(u)) : entry.dismissed,
+      dismissed: restore ? entry.dismissed.filter((u) => !known.has(u)) : entry.dismissed,
     };
     changed = true;
   }
@@ -132,7 +183,9 @@ export function merge(found, manual) {
 }
 
 export class Collector {
-  constructor() {
+  // `restore`: what it reads brings dismissed URLs back (the panel's Scan).
+  constructor({ restore = false } = {}) {
+    this.restore = restore;
     this.rules = []; this.error = null; this.checkMs = DEFAULT_CHECK_SECONDS * 1000;
     this.seq = new Map(); this.queue = new Map(); this.reading = false;
   }
@@ -187,7 +240,7 @@ export class Collector {
           if (r?.code !== 0) continue;
           let text;
           try { text = JSON.parse(r.stdout).text ?? ""; } catch { continue; }
-          merge(new Map([[space, extract(text, this.rules)]]), false);
+          merge(new Map([[space, extract(text, this.rules)]]), false, this.restore);
         }
       } finally {
         this.reading = false;

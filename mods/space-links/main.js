@@ -30,7 +30,7 @@ export default class Links extends View {
     // Here because the collector copy starts with Herdr; the panel copy may never be opened.
     if (this.collector) { listPanel(); startCollector(cx); return; }
     // Its own Collector only for Scan and for labelling URLs added by hand; it runs no timer.
-    this.links = new Collector();
+    this.links = new Collector({ restore: true });
     this.draft = "";
     this.input = InputState.new({ placeholder: "Paste a URL and press Enter" });
     this.input.on("change", (_e, cx) => { this.draft = this.input.value(); cx.notify(); });
@@ -80,8 +80,8 @@ export default class Links extends View {
     setShared(STATE, state);
   }
 
-  // Cleared links go to `dismissed` so a rescan doesn't bring them back, which also means only
-  // Undo does: offered on that space until the next Clear or a reload.
+  // Cleared links go to `dismissed` so the timer doesn't bring them back; Scan or Undo does
+  // (Undo offered on that space until the next Clear or a reload).
   clear(space) {
     const state = loadState(), entry = state.spaces[space];
     if (!entry) return;
