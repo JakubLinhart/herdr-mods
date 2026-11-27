@@ -677,10 +677,30 @@ export default class Agents extends View {
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
 
-    // A group's header; it folds the group. Folded, it says how many and the most urgent state.
+    // Section headers start folded; the ones opened are kept across restarts. Loaded here, not
+    // in init, because a hot reload keeps the copy without running init() again.
+    if (!this.opened) {
+      try { this.opened = new Set(JSON.parse(localStorage.getItem("opened") ?? "[]")); } catch { this.opened = new Set(); }
+    }
+    const isOpen = (id) => this.opened.has(id);
+    const toggle = (id) => {
+      isOpen(id) ? this.opened.delete(id) : this.opened.add(id);
+      // Forget closed spaces so the saved set doesn't grow forever. Ids with a machine
+      // prefix are kept: an offline machine's spaces are missing from spaces().
+      const live = new Set(spaces().map((s) => s.id));
+      for (const k of this.opened) {
+        const m = /^(?:in-)?sp-(.+)$/.exec(k);
+        if (m && m[1] !== "none" && !m[1].includes("/") && !live.has(m[1])) this.opened.delete(k);
+      }
+      localStorage.setItem("opened", JSON.stringify([...this.opened]));
+    };
+
+    // A group's header; it folds the group. Folded, it says how many and the most urgent state,
+    // subagents included, so a folded group can't hide one that needs you.
     const header = (g) => {
-      const open = !this.folded.has(g.id);
-      const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
+      const open = isOpen(g.id);
+      const r = Math.max(0, ...g.members.map((a) => rankOf(a) ?? 0));
+      const top = Object.keys(RANK).find((k) => RANK[k] === r) ?? null;
       return h_flex()
         .id(g.id)
         .px(8)
@@ -694,7 +714,7 @@ export default class Agents extends View {
         .cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => {
-          open ? this.folded.add(g.id) : this.folded.delete(g.id);
+          toggle(g.id);
           cx.notify();
         })
         .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
@@ -706,7 +726,7 @@ export default class Agents extends View {
     };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [header(g), ...(isOpen(g.id) ? g.members.flatMap(withKids) : [])]);
 
     // Inactive: sessions waiting at a shell. Click to go there; Resume starts Claude in it.
     const asleep = collapsed ? [] : inactiveSessions(all, this.listed, paneList);
@@ -751,7 +771,7 @@ export default class Agents extends View {
     // A space's name under the Inactive header, folding its sessions like the agent groups do;
     // smaller than a section header so the nesting reads.
     const spaceLabel = (id, name, count) => {
-      const open = !this.folded.has(id);
+      const open = isOpen(id);
       return h_flex()
         .id(id)
         .px(8)
@@ -765,7 +785,7 @@ export default class Agents extends View {
         .cursor_pointer()
         .hover((el) => el.text_color(t.foreground))
         .on_click((_e, cx) => {
-          open ? this.folded.add(id) : this.folded.delete(id);
+          toggle(id);
           cx.notify();
         })
         .child(div().truncate().child(name))
@@ -776,7 +796,7 @@ export default class Agents extends View {
     if (asleep.length) {
       const g = { id: "sec-inactive", label: "Inactive", status: null, members: asleep };
       rows.push(header(g));
-      if (!this.folded.has(g.id)) {
+      if (isOpen(g.id)) {
         // The list is in space order, so neighbours make a group.
         const bySpace = [];
         for (const s of asleep) {
@@ -786,7 +806,7 @@ export default class Agents extends View {
         for (const sp of bySpace) {
           const id = `in-sp-${sp.space || "none"}`;
           rows.push(spaceLabel(id, sp.name, sp.members.length));
-          if (!this.folded.has(id)) rows.push(...sp.members.map(sleepRow));
+          if (isOpen(id)) rows.push(...sp.members.map(sleepRow));
         }
       }
     }
