@@ -48,7 +48,8 @@ async function load(now, errors) {
   return [...latest.values()].sort((a, b) => b.at - a.at);
 }
 
-// fs reads only under home; a folder elsewhere (D:\…) is tested by starting a no-op in it.
+// fs reads only under home; a folder elsewhere (e.g. another drive on Windows) is tested by
+// starting a no-op in it.
 const folderExists = (dir) =>
   (/^[A-Za-z]:[\\/]/.test(dir) ? exec("cmd", ["/d", "/c", "rem"], { cwd: dir }) : exec("true", [], { cwd: dir })).then(() => true, () => false);
 
