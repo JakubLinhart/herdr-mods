@@ -1,3 +1,7 @@
 # Herdr regenerates these in every mod folder (`herdr-app types`)
 gpui-kit.d.ts
 jsconfig.json
+
+# Personal Herdr settings: linked into ~/.config/herdr-app from here, but not shared
+keys.json
+settings.json

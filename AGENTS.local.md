@@ -1,6 +1,6 @@
 # Local setup notes
 
-My own mods, the `main-claude` layout, `clone-bases/`, `keys.json`, `settings.json` and this file are versioned in the git repo `d:\_3rdparty\herdr-mods` (since 2026-11-26). Herdr reads them through links: the folders are junctions and the files are symlinks. Edit them in place, as usual. A new mod, layout or clone base must be moved into the repo and linked back, or it isn't versioned. If a symlink became a plain file, copy it back into the repo and link it again. The repo's `README.md` has the check and the setup commands.
+My own mods, the `main-claude` layout, `clone-bases/` and this file are versioned in the git repo `d:\_3rdparty\herdr-mods` (since 2026-11-26). `keys.json` and `settings.json` live there too, linked the same way, but are git-ignored as personal. Herdr reads them through links: the folders are junctions and the files are symlinks. Edit them in place, as usual. A new mod, layout or clone base must be moved into the repo and linked back, or it isn't versioned. If a symlink became a plain file, copy it back into the repo and link it again. The repo's `README.md` has the check and the setup commands.
 
 ## Rules for configuring Herdr
 
