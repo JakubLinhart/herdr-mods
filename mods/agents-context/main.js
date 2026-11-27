@@ -697,7 +697,8 @@ export default class Agents extends View {
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state,
     // subagents included, so a folded group can't hide one that needs you.
-    const header = (g) => {
+    // `divider` and `glyph` set a section apart from the live groups above it (Inactive).
+    const header = (g, { divider = false, glyph = null } = {}) => {
       const open = isOpen(g.id);
       const r = Math.max(0, ...g.members.map((a) => rankOf(a) ?? 0));
       const top = Object.keys(RANK).find((k) => RANK[k] === r) ?? null;
@@ -706,6 +707,8 @@ export default class Agents extends View {
         .px(8)
         .pt(8)
         .h(30)
+        .when(divider, (el) => el.mt(8).border_t(1).border_color(t.border))
+        .when(Boolean(glyph), (el) => el.child(svg(glyph).size(11).flex_none().text_color(t.dim)))
         .flex_none()
         .gap(6)
         .items_center()
@@ -795,7 +798,8 @@ export default class Agents extends View {
     };
     if (asleep.length) {
       const g = { id: "sec-inactive", label: "Inactive", status: null, members: asleep };
-      rows.push(header(g));
+      // No divider when nothing is above it.
+      rows.push(header(g, { divider: rows.length > 0, glyph: "mods/workspace-chrome/clock.svg" }));
       if (isOpen(g.id)) {
         // The list is in space order, so neighbours make a group.
         const bySpace = [];
