@@ -7,6 +7,18 @@ the shell is at its prompt; with another program in front it says the terminal i
 
 It needs no Claude hook, status line or particular shell.
 
+## Closed sessions
+
+The archive icon in the Agents header opens the sessions whose tab was closed or whose Claude
+exited cleanly, from the last 4 weeks, by space. Each row can copy its session id or Reopen it:
+a new tab in its space (or a space of the same name, or a new one) and folder, running
+`claude --resume <id>`. Reopen is greyed out when the folder no longer exists.
+
+Each close is one line in `data/agents-context/closed-<ISO week>.jsonl`, so a write touches only
+this week's file and nothing else reads them. Files are never edited or deleted; a session's
+latest line wins. Inactive sessions (restore candidates) keep their labels and aren't listed
+until they close.
+
 ## Where the numbers come from
 
 - **Session:** a terminal's foreground pid names `~/.claude/sessions/<pid>.json`, which gives

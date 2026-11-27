@@ -4,6 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, checking, exec, notify } from "herdr";
 import * as fs from "fs/promises";
+import { ClosedLog, ClosedPopup, openClosed, SESSION_ID } from "./closed.js";
 
 // Claude Code sessions, found without hooks or a status line: a terminal's foreground pid names
 // ~/.claude/sessions/<pid>.json (session id, cwd), which leads to the transcript. Claude deletes
@@ -136,7 +137,6 @@ function duration(ms) {
 
 // Claude sessions whose terminal waits at a shell: labelled by this mod's watch() while Claude ran
 // (the same labels spaces-cost/restore.js reads after a core restart), but not reporting as an agent.
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // In space and tab order, so groups follow the spaces list.
 function inactiveSessions(all, listed, paneList) {
   const where = new Map();
@@ -190,6 +190,7 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
+    if (props()?.closed) return;
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -291,7 +292,9 @@ export default class Agents extends View {
   async ended(k, pid) {
     this.ctx.delete(k.address);
     if (await fs.exists(`${home()}/.claude/sessions/${pid}.json`)) return;
-    if (k.labels?.["claude.session"]) await hc(["label", k.address, "claude.session=", "claude.cwd=", "claude.staged=", "claude.title=", "claude.shell="]);
+    if (!k.labels?.["claude.session"]) return;
+    this.closedLog?.exited(k);
+    await hc(["label", k.address, "claude.session=", "claude.cwd=", "claude.staged=", "claude.title=", "claude.shell="]);
   }
 
   // Claude names a project folder after its cwd with every non-alphanumeric turned into "-";
@@ -466,6 +469,8 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
+    // ??=: a hot reload keeps the copy without running init() again.
+    if (props()?.closed) return (this.closedPopup ??= new ClosedPopup()).render(t, cx);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
@@ -531,6 +536,7 @@ export default class Agents extends View {
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const paneList = panes();
+    (this.closedLog ??= new ClosedLog()).track(all, paneList);
     const leads = leadPanes(paneList);
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
@@ -770,16 +776,26 @@ export default class Agents extends View {
             .items_center()
             .justify_between()
             .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
-            .child(
-              div()
-                .id("ag-sort")
-                .text_size(11)
-                .text_color(t.dim)
-                .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "agents-context", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
-                .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
-            ),
+            .child(h_flex().gap(10).items_center()
+              .child(
+                div()
+                  .id("ag-closed")
+                  .text_color(t.dim)
+                  .hover((s) => s.text_color(t.foreground))
+                  .on_click(openClosed)
+                  .tooltip("Closed sessions")
+                  .child(svg("mods/workspace-chrome/archive.svg").size(14)),
+              )
+              .child(
+                div()
+                  .id("ag-sort")
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .hover((s) => s.text_color(t.foreground))
+                  .on_click(() => openOverlay({ mod: "agents-context", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                  .tooltip(`Sort agents: ${sort.label}`)
+                  .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
+              )),
         ),
       )
       .when(list.length === 0 && !collapsed, (el) =>
