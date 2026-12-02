@@ -12,6 +12,7 @@
     { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/conversation/[\\w-]+/[\\w-]+\\.coder-([0-9a-f]{8})[0-9a-f]*", "label": "coder $1" },
     { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/conversation/(?:moxly-)?([\\w-]+)/([0-9a-f]{8})[0-9a-f]*", "label": "$1 $2" },
     { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/runs/([\\w-]+)/([0-9a-f]{8})[0-9a-f-]*", "label": "$1 $2" },
-    { "name": "Slack","pattern": "https://[\\w-]+\\.slack\\.com/(?:archives|messages)/([A-Z0-9]+)(?:/p(\\d+))?[^\\s)\\]>\"']*", "label": "$1" }
+    { "name": "Artifact", "pattern": "https://claude\\.ai/artifact/([\\w-]+)", "label": "$1" },
+    { "name": "Slack", "pattern": "https://[\\w-]+\\.slack\\.com/(?:archives|messages)/([A-Z0-9]+)(?:/p(\\d+))?[^\\s)\\]>\"']*", "label": "$1" }
   ]
 }
