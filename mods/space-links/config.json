@@ -9,6 +9,9 @@
     { "name": "GitHub PR", "pattern": "(?<![\\w.-])repos/([\\w.-]+/[\\w.-]+)/pulls/(\\d+)\\b", "url": "https://github.com/$1/pull/$2", "label": "$1#$2" },
     { "name": "GitHub PR", "pattern": "(?<![\\w.\\-/:#@])([A-Za-z0-9][\\w.-]*/[\\w.-]+)#(\\d+)(?![\\w-])", "url": "https://github.com/$1/pull/$2", "label": "$1#$2" },
     { "name": "GitHub repo", "pattern": "https://github\\.com/([\\w.-]+/[\\w.-]+?)(?=(?:\\.git)?\\.?(?:[\\s)\\]>\"'`,;:!?]|$))", "label": "$1" },
-    { "name": "Slack", "pattern": "https://[\\w-]+\\.slack\\.com/(?:archives|messages)/([A-Z0-9]+)(?:/p(\\d+))?[^\\s)\\]>\"']*", "label": "$1" }
+    { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/conversation/[\\w-]+/[\\w-]+\\.coder-([0-9a-f]{8})[0-9a-f]*", "label": "coder $1" },
+    { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/conversation/(?:moxly-)?([\\w-]+)/([0-9a-f]{8})[0-9a-f]*", "label": "$1 $2" },
+    { "name": "Navigator", "pattern": "https://navigator\\.mews\\.com/runs/([\\w-]+)/([0-9a-f]{8})[0-9a-f-]*", "label": "$1 $2" },
+    { "name": "Slack","pattern": "https://[\\w-]+\\.slack\\.com/(?:archives|messages)/([A-Z0-9]+)(?:/p(\\d+))?[^\\s)\\]>\"']*", "label": "$1" }
   ]
 }

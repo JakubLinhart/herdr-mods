@@ -150,7 +150,7 @@ export default class Links extends View {
         .when(Boolean(this.note || error), (el) => el.child(div().text_size(11).text_color(t.dim).child(this.note ?? error))))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar().px(4).pb(10)
         .when(!items.length, (el) => el.child(div().p(12).text_size(12).text_color(t.dim)
-          .child("No links yet. Jira, Confluence, GitHub PR and Slack URLs printed by this space's agents show up here when a turn ends.")))
+          .child("No links yet. Jira, Confluence, GitHub PR, Slack and Navigator URLs printed by this space's agents show up here when a turn ends.")))
         .children(list));
   }
 }
