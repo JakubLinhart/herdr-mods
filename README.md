@@ -16,7 +16,7 @@ Why the mods look the way they do: `AGENTS.local.md`.
 | Links button in the tab bar | `mods/tabs-links/` | `tabs` 0.1.18 | `space-links` |
 | Copy Claude session ID in the terminal menu | `mods/menu-claude/` | `menu` 0.1.18 | — |
 
-Tested only on Windows with Herdr 0.1.18. Claude sessions are found only under `~/.claude`, so sessions started with another `CLAUDE_CONFIG_DIR` don't show.
+Tested only on Windows with Herdr 0.1.18 and herdr-core (`hc`) 0.1.23. Claude sessions are found only under `~/.claude`, so sessions started with another `CLAUDE_CONFIG_DIR` don't show.
 
 ## Add features to your Herdr setup
 

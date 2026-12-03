@@ -45,7 +45,7 @@ Reviews: don't flag clones, the 0px block or polling as problems in themselves. 
 - **Clones are kept minimal** so re-applying them after an update is trivial: no own icons, and settings moved into the extending mod where possible. Re-apply by hand.
 - **Alternatives looked at:** none fixes all four on Windows. Zellij has background plugins and output events but no UI contribution points. VS Code has contribution points but is a weaker agent dashboard. A Claude Code `Stop` hook could replace polling for Claude agents only (not built).
 
-**Re-check after every Herdr update.** The facts above are as of 0.1.18:
+**Re-check after every Herdr update.** The facts above are as of app 0.1.18 and herdr-core (`hc`) 0.1.23. herdr-core is versioned and updated separately from the app (`hc --version`, not `herdr-app --version`), so a core update ships no new built-in mods and has no clone bases to compare against; only the `hc` row applies to it:
 
 | Fact | How to re-check | If it no longer holds |
 |---|---|---|
@@ -57,6 +57,7 @@ Reviews: don't flag clones, the 0px block or polling as problems in themselves. 
 | `seq` +1 at turn start and end | probe: watch `seq` during one turn | collector change detection |
 | Layout props come from `props()` | `herdr.d.ts` | fix how mods read their props |
 | Every clone's base matches its `cloned_from.version` | compare `clone-bases/` with the app version | follow the fork steps above |
+| `hc get/read/file read --json` return the fields the mods read (`foreground.pid`, `text`, `lines`), and `--offset` counts from 1 | run each once on a Claude terminal | fix `cost.js`, agents-context, the space-links collector, menu-claude |
 
 - Layout `main-claude` (cloned from `main`) uses `tabs-links`, a clone of the shipped `tabs` mod, only to add a **Links** button next to Files and Changes. It's kept to a one-line diff from `mods/tabs/main.js` on purpose (no own icons; `space-links` adds itself to shared `workspace.panels` so the tab bar restores it per space), so it's easy to re-apply after an update.
 - Clone bases: the shipped files a clone was made from live in `clone-bases/<shipped mod>/<version>/` (outside `mods/`, so Herdr never loads or replaces them; `tabs`, `spaces`, `menu` and `agents` at 0.1.18). After a Herdr update, diff the base against the new shipped file to see what the clone misses, re-apply the clone's change by hand, then store the new base and bump `cloned_from.version`.
