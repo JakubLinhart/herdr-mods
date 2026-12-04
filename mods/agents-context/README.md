@@ -9,10 +9,15 @@ It needs no Claude hook, status line or particular shell.
 
 ## Closed sessions
 
-The archive icon in the Agents header opens the sessions whose tab was closed or whose Claude
-exited cleanly, from the last 4 weeks, by space. Each row can copy its session id or Reopen it:
-a new tab in its space (or a space of the same name, or a new one) and folder, running
-`claude --resume <id>`. Reopen is greyed out when the folder no longer exists.
+The archive icon in the Agents header opens the Claude Code and Navigator (nav) sessions whose
+tab was closed or that exited cleanly, from the last 4 weeks, by space. Each row can copy its
+session id or Reopen it: a new tab in its space (or a space of the same name, or a new one) and
+folder, running `claude --resume <id>` or `nav chat --resume <id>`. A Claude row's Reopen is
+greyed out when the folder no longer exists; a nav row opens without it.
+
+nav sessions come from the `nav.*` labels nav's hook sets (`navigator/nav-to-herdr.mjs`); their
+title is the `nav.title` that `spaces-cost/restore.js` keeps. A nav session counts as exited when
+the hook clears its labels on `session_end`. Reopen needs the `nav` shim on the PATH.
 
 The search box keeps rows whose title, folder, space, session id or how it closed contain every
 word typed, ignoring case. **All weeks** loads every week file instead of the last 4.
