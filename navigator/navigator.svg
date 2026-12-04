@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3.25 -1 20 20">
+  <!-- Navigator's mark (meadow apps/web/public/favicon.svg): the Mews three ascending bars. -->
+  <g fill="#c2278d">
+    <rect x="0" y="4" width="3.5" height="10" rx="1" />
+    <rect x="5" y="1" width="3.5" height="16" rx="1" />
+    <rect x="10" y="7" width="3.5" height="7" rx="1" />
+  </g>
+</svg>

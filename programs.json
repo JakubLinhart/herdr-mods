@@ -1,0 +1,13 @@
+{
+  "programs": {
+    "navigator": {
+      "name": "Navigator",
+      "icon": "navigator/navigator.svg",
+      "tint": true,
+      "tile": "#c2278d",
+      "color": "#ffffff",
+      "run": ["node", "D:\\mews\\meadow\\apps\\navigator-cli\\src\\nav.ts", "chat"],
+      "match": ["nav"]
+    }
+  }
+}
