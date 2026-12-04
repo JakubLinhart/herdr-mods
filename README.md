@@ -8,15 +8,15 @@ Why the mods look the way they do: `AGENTS.local.md`.
 
 | Feature | herdr-mods files | Changes Herdr's | Needs |
 |---|---|---|---|
-| Context %, cache countdown and wake cost per Claude row | `mods/agents-context/` | `agents` 0.1.18 | `mods/spaces-cost/cost.json` |
-| Inactive Claude sessions with Resume, closed sessions popup | `mods/agents-context/` | `agents` 0.1.18 | — |
-| Claude cost per space | `mods/spaces-cost/` | `spaces` 0.1.18 | — |
-| Resume Claude sessions after a crash or restart | `mods/spaces-cost/restore.js` | `spaces` 0.1.18 | labels set by `agents-context` |
+| Context %, cache countdown and wake cost per Claude row | `mods/agents-context/` | `agents` 0.1.20 | `mods/spaces-cost/cost.json` |
+| Inactive Claude sessions with Resume, closed sessions popup | `mods/agents-context/` | `agents` 0.1.20 | — |
+| Claude cost per space | `mods/spaces-cost/` | `spaces` 0.1.20 | — |
+| Resume Claude sessions after a crash or restart | `mods/spaces-cost/restore.js` | `spaces` 0.1.20 | labels set by `agents-context` |
 | Links panel per space | `mods/space-links/` | nothing (a new mod) | its collector block in the layout |
-| Links button in the tab bar | `mods/tabs-links/` | `tabs` 0.1.18 | `space-links` |
-| Copy Claude session ID in the terminal menu | `mods/menu-claude/` | `menu` 0.1.18 | — |
+| Links button in the tab bar | `mods/tabs-links/` | `tabs` 0.1.20 | `space-links` |
+| Copy Claude session ID in the terminal menu | `mods/menu-claude/` | `menu` 0.1.20 | — |
 
-Tested only on Windows with Herdr 0.1.18 and herdr-core (`hc`) 0.1.23. Claude sessions are found only under `~/.claude`, so sessions started with another `CLAUDE_CONFIG_DIR` don't show.
+Tested only on Windows with Herdr 0.1.20 and herdr-core (`hc`) 0.1.23. Claude sessions are found only under `~/.claude`, so sessions started with another `CLAUDE_CONFIG_DIR` don't show.
 
 ## Add features to your Herdr setup
 
