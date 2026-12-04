@@ -7,7 +7,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
 import { CostTracker, formatUsd } from "./cost.js";
-import { ClaudeRestore } from "./restore.js";
+import { SessionRestore } from "./restore.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -108,8 +108,8 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
-    // Claude sessions offered for resume after a core restart (restore.js), checked on render.
-    this.restore = new ClaudeRestore();
+    // Claude and nav sessions offered for resume after a core restart (restore.js), checked on render.
+    this.restore = new SessionRestore();
     // Claude cost per space (cost.js): turn ends are noticed on its own timer (a folded sidebar
     // may not render, so render can't be relied on); transcripts are read at most every few minutes.
     this.cost = new CostTracker();
