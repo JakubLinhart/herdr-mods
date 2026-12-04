@@ -29,10 +29,11 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => (input += chunk));
 process.stdin.on('end', () => {
-  const { event, status, conversationId, cwd, pid } = JSON.parse(input);
+  const { event, status, conversationId, cwd, pid, command } = JSON.parse(input);
   let out = '';
   if (event === 'session_start') {
-    const argv = ['nav', 'chat', '--resume', conversationId].map(b64).join(',');
+    // nav's own start command, so a resume needs no `nav` on the PATH.
+    const argv = [...(command ?? ['nav']), 'chat', '--resume', conversationId].map(b64).join(',');
     out += resumeReport({ pid, action: `argv=${argv}${cwd ? `:cwd=${b64(cwd)}` : ''}` });
   }
   // A chat the person ended is not resumed; a lost terminal never gets here, so its command stays.
