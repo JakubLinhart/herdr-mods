@@ -4,7 +4,9 @@
 // the window is minimised) and reads a terminal with `hc read` when it changed.
 // Upstream fixes that would remove this: background mods herdr-app #1111, output events #723.
 // Plain shells report no status, so they aren't read. What counts as a link is in config.json.
-import { agents, spaces, machines, hc, readTextFile, appHome, shared, setShared, checking } from "herdr";
+// Claude Code hides some links (collapsed tool output, a markdown link's URL), so a hint on screen
+// that one is missing has that session's transcript searched, once per hint: see Collector.resolve.
+import { agents, terminals, spaces, machines, hc, home, readTextFile, appHome, shared, setShared, checking } from "herdr";
 
 export const STATE = "links.v1";
 export const CONFIG = () => `${appHome()}/mods/space-links/config.json`;
@@ -16,8 +18,12 @@ const TRAILING = /[.,;:!?)\]}>'"`*]+$/;
 
 function compile(config) {
   return (config.rules ?? []).flatMap((r) => {
-    try { return [{ name: r.name, label: r.label ?? "", url: r.url, re: new RegExp(r.pattern, "g") }]; }
-    catch { return []; }
+    try {
+      const hint = r.hint ? new RegExp(r.hint, "g") : null;
+      // A hint picks its link by what it captures, so one that captures nothing is invalid.
+      if (hint && new RegExp(`${r.hint}|`).exec("").length < 2) return [];
+      return [{ name: r.name, label: r.label ?? "", url: r.url, hint, re: new RegExp(r.pattern, "g") }];
+    } catch { return []; }
   });
 }
 
@@ -28,6 +34,7 @@ function cleanLabel(text, url) {
   return s || url.replace(/^https?:\/\//, "");
 }
 
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fill = (template, m) => template.replace(/\$(\d)/g, (_, n) => m[+n] ?? "");
 const labelFor = (rule, m, url) => cleanLabel(fill(rule.label, m), url);
 // A rule with `url` builds the link from what it matched (`gh pr close <n> -R <repo>` names a PR
@@ -108,20 +115,78 @@ function unwrap(text) {
   return out.join("\n");
 }
 
+// A URL cut by "…" (or by a collapsed block, which unwrap() marks the same way).
+const CUT = /https?:\/\/[^\s"'`<>()[\]{}…]+…/g;
+// A cut URL's rest in the transcript's JSON text (no quote, no backslash escape), taken whole
+// (the lookahead can't backtrack) and not cut again: the transcript may quote the cut text too.
+const URL_REST = "(?=([^\\s\"'`<>()\\[\\]{}\\\\…]+))\\1(?!…)";
+
+// A cut URL is worth a transcript search only if some rule could match it: its host, or a parent
+// domain of it, is in a rule's pattern ("mews.atlassian.net" by `[\w.-]+\.atlassian\.net`).
+function linkHost(prefix, rules) {
+  const host = /^https?:\/\/([^/:]+)/.exec(prefix)?.[1];
+  if (!host || !prefix.slice(prefix.indexOf(host) + host.length).length) return false;
+  const parts = host.split(".");
+  const domains = parts.slice(0, -1).map((_, i) => parts.slice(i).join(".")).filter((d) => d.includes("."));
+  return rules.some((r) => domains.some((d) => r.re.source.includes(escapeRe(d))));
+}
+
+// Claude Code shortens long lines with "…": a match touching one is cut, not real.
+const cut = (text, m) => m[0].includes("…") || text[m.index + m[0].length] === "…";
+// A rule's match is the link a hint names when it captured everything the hint captured.
+const names = (caps, m) => caps.every((c) => m.slice(1).includes(c));
+
+// Links on screen, and hints of hidden ones. A rule's `hint` matched (`PR #95412`) names the
+// rule's link by what it captured (`95412`); a cut URL names the one that starts with it.
 function extract(text, rules) {
-  const found = [];
+  const found = [], hints = new Map();
   const flat = unwrap(text);
   for (const rule of rules) {
     rule.re.lastIndex = 0;
     for (const m of flat.matchAll(rule.re)) {
-      // Claude Code shortens long lines with "…": that URL is cut, not real.
-      if (m[0].includes("…") || flat[m.index + m[0].length] === "…") continue;
+      if (cut(flat, m)) continue;
       const url = urlFor(rule, m);
       found.push({ url, rule: rule.name, label: labelFor(rule, m, url) });
     }
+    if (!rule.hint) continue;
+    rule.hint.lastIndex = 0;
+    for (const m of flat.matchAll(rule.hint)) {
+      const caps = m.slice(1).filter(Boolean);
+      if (cut(flat, m) || !caps.length) continue;
+      const key = `${rule.re.source}\u0000${caps.join("\u0000")}`;
+      hints.set(key, { key, rule, caps, known: (u) => [...u.matchAll(new RegExp(rule.re.source, "g"))].some((x) => names(caps, x)) });
+    }
   }
-  return found;
+  for (const m of flat.matchAll(CUT)) {
+    const prefix = m[0].slice(0, -1);
+    if (!linkHost(prefix, rules)) continue;
+    const key = `cut\u0000${prefix}`;
+    hints.set(key, { key, re: new RegExp(escapeRe(prefix) + URL_REST, "g"), known: (u) => u.startsWith(prefix) && u.length > prefix.length });
+  }
+  return { found, hints: [...hints.values()] };
 }
+
+// One URL a hint's matches agree on: the only one, or the shortest when it starts all the others
+// (".../pull/12" and ".../pull/12/files"). Different URLs make a guess, so none.
+function pick(urls) {
+  const list = [...urls].sort((a, b) => a.length - b.length);
+  return list.length && list.every((u) => u.startsWith(list[0])) ? list[0] : null;
+}
+
+// Claude Code names a project folder after its launch folder, every other character a dash.
+const slug = (cwd) => cwd.replace(/[^A-Za-z0-9]/g, "-");
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// The session comes from agents-context's terminal labels; without them there's no transcript.
+// Local terminals only: home() is this machine's.
+function transcriptOf(address) {
+  if (address.includes("/")) return null;
+  const l = terminals().find((t) => t.address === address)?.labels ?? {};
+  const id = l["claude.session"], cwd = l["claude.cwd"];
+  return SESSION_ID.test(id ?? "") && cwd ? { id, path: `${home()}/.claude/projects/${slug(cwd)}/${id}.jsonl` } : null;
+}
+const PAGE = 2000; // lines per `hc file read`; it also stops at 8 MB
+// Hints already searched for, by session. Kept in memory: a reload searches each hint once more.
+const MAX_TRIED = 1000;
 
 export function classify(url, rules) {
   for (const rule of rules) {
@@ -188,6 +253,62 @@ export class Collector {
     this.restore = restore;
     this.rules = []; this.error = null; this.checkMs = DEFAULT_CHECK_SECONDS * 1000;
     this.seq = new Map(); this.queue = new Map(); this.reading = false;
+    this.tried = new Set();
+  }
+
+  // Hidden links for the hints this screen showed, from the agent's Claude transcript. Hints whose
+  // link is already known (on screen, listed or dismissed) or that were searched before are
+  // skipped, so the transcript is read only when a new hint appears: rarely, not every turn.
+  async resolve(address, space, { found, hints }) {
+    const entry = loadState().spaces[space];
+    // Scan brings dismissed links back, so for it they aren't known. It's asked for, not timed,
+    // so it searches again what it searched before.
+    const dismissed = this.restore ? [] : entry?.dismissed ?? [];
+    const known = [...found.map((f) => f.url), ...(entry?.items ?? []).map((i) => i.url), ...dismissed];
+    const t = hints.length ? transcriptOf(address) : null;
+    if (!t) return [];
+    const open = hints.filter((h) => (this.restore || !this.tried.has(`${t.id}\u0000${h.key}`)) && !known.some(h.known));
+    if (!open.length) return [];
+    for (const h of open) this.tried.add(`${t.id}\u0000${h.key}`);
+    while (this.tried.size > MAX_TRIED) this.tried.delete(this.tried.values().next().value);
+
+    // Candidate links per hint, by URL. A rule's pattern runs once per page for all its hints.
+    const links = new Map(open.map((h) => [h, new Map()]));
+    const byRule = new Map();
+    for (const h of open) if (h.rule) byRule.set(h.rule, [...(byRule.get(h.rule) ?? []), h]);
+    const scan = (text) => {
+      for (const [rule, list] of byRule) {
+        for (const m of text.matchAll(new RegExp(rule.re.source, "g"))) {
+          const url = urlFor(rule, m);
+          for (const h of list) if (names(h.caps, m)) links.get(h).set(url, { url, rule: rule.name, label: labelFor(rule, m, url) });
+        }
+      }
+      for (const h of open) {
+        if (h.rule) continue;
+        for (const x of text.matchAll(h.re)) {
+          const url = x[0].replace(TRAILING, "");
+          const c = classify(url, this.rules);
+          if (c.rule !== "Manual") links.get(h).set(url, { url, ...c });
+        }
+      }
+    };
+    for (let next = 1; ;) {
+      const got = await hc(["file", "read", t.path, "--json", "--offset", String(next), "--limit", String(PAGE)]).catch(() => null);
+      if (got?.code !== 0) break; // past the end, or no transcript (the error is on stderr)
+      let out;
+      try { out = JSON.parse(got.stdout); } catch { break; }
+      // Claude may be mid-write on the last line: a URL there may be cut.
+      const text = out.text ?? "";
+      const complete = text.endsWith("\n") ? text : text.slice(0, text.lastIndexOf("\n") + 1);
+      scan(complete);
+      const lines = complete.split("\n").length - 1;
+      next += lines;
+      if (!lines || next > out.lines) break;
+    }
+    return [...links.values()].flatMap((byUrl) => {
+      const url = pick(byUrl.keys());
+      return url ? [byUrl.get(url)] : [];
+    });
   }
 
   async loadConfig() {
@@ -199,7 +320,7 @@ export class Collector {
       const secsOk = typeof secs === "number" && secs >= 0.5;
       this.checkMs = (secsOk ? secs : DEFAULT_CHECK_SECONDS) * 1000;
       this.error = [
-        bad ? `${bad} rule(s) in config.json have an invalid pattern` : null,
+        bad ? `${bad} rule(s) in config.json have an invalid pattern, or a hint that captures nothing` : null,
         secsOk ? null : `check_seconds in config.json must be a number of at least 0.5; using ${DEFAULT_CHECK_SECONDS}`,
       ].filter(Boolean).join(" · ") || null;
     } catch (e) {
@@ -240,7 +361,9 @@ export class Collector {
           if (r?.code !== 0) continue;
           let text;
           try { text = JSON.parse(r.stdout).text ?? ""; } catch { continue; }
-          merge(new Map([[space, extract(text, this.rules)]]), false, this.restore);
+          const seen = extract(text, this.rules);
+          const hidden = await this.resolve(address, space, seen).catch(() => []);
+          merge(new Map([[space, [...seen.found, ...hidden]]]), false, this.restore);
         }
       } finally {
         this.reading = false;

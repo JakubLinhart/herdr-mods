@@ -4,7 +4,7 @@
     { "name": "Jira", "pattern": "https://[\\w.-]+\\.atlassian\\.net/(?:browse/|jira/[^\\s]*?selectedIssue=)([A-Z][A-Z0-9]+-\\d+)", "label": "$1" },
     { "name": "Jira", "pattern": "(?<![\\w/.#-])((?:MOD|MJPD|PESD)-\\d+)(?![\\w-])", "url": "https://mews.atlassian.net/browse/$1", "label": "$1" },
     { "name": "Confluence", "pattern": "https://[\\w.-]+\\.atlassian\\.net/wiki/(?:spaces/([\\w~-]+)/pages/\\d+(?:/([^\\s?#)\\]>\"']+))?|x/[\\w-]+)[^\\s)\\]>\"']*", "label": "$1 $2" },
-    { "name": "GitHub PR", "pattern": "https://github\\.com/([\\w.-]+/[\\w.-]+)/pull/(\\d+)", "label": "$1#$2" },
+    { "name": "GitHub PR", "pattern": "https://github\\.com/([\\w.-]+/[\\w.-]+)/pull/(\\d+)", "label": "$1#$2", "hint": "(?<![\\w/&#-])(?:PRs? #?|#)(\\d{2,})(?![\\w-])" },
     { "name": "GitHub PR", "pattern": "gh pr (?!list\\b|status\\b|create\\b)[a-z-]+ (\\d+)(?=[\\s)'\"`]|$)[^\\n|;&]*?(?:-R|--repo)[ =]([\\w.-]+/[\\w.-]+)", "url": "https://github.com/$2/pull/$1", "label": "$2#$1" },
     { "name": "GitHub PR", "pattern": "gh pr (?!list\\b|status\\b|create\\b)[a-z-]+ [^\\n|;&]*?(?:-R|--repo)[ =]([\\w.-]+/[\\w.-]+)[^\\n|;&]*? (?<!\\s-{1,2}[\\w-]+ )(\\d+)(?=[\\s)'\"`]|$)", "url": "https://github.com/$1/pull/$2", "label": "$1#$2" },
     { "name": "GitHub PR", "pattern": "(?<![\\w.-])repos/([\\w.-]+/[\\w.-]+)/pulls/(\\d+)\\b", "url": "https://github.com/$1/pull/$2", "label": "$1#$2" },
