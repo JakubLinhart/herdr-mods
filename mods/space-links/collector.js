@@ -188,6 +188,17 @@ const PAGE = 2000; // lines per `hc file read`; it also stops at 8 MB
 // Hints already searched for, by session. Kept in memory: a reload searches each hint once more.
 const MAX_TRIED = 1000;
 
+// The session a terminal shows (agents-context labels Claude's, nav's hook labels nav's). Its title
+// is taken when the terminal is read, so it's never older than that terminal's last turn.
+function sessionOf(address) {
+  const l = terminals().find((t) => t.address === address)?.labels ?? {};
+  for (const app of ["claude", "nav"]) {
+    const id = l[`${app}.session`];
+    if (id) return { id, title: l[`${app}.title`] ?? "" };
+  }
+  return null;
+}
+
 export function classify(url, rules) {
   for (const rule of rules) {
     rule.re.lastIndex = 0;
@@ -219,29 +230,57 @@ function dropClosedSpaces() {
   setShared(STATE, state);
 }
 
+// Titles of the sessions some item still names; the others went with their links.
+function keepTitles(entry) {
+  const named = new Set(entry.items.flatMap((i) => i.sessions ?? []));
+  return Object.fromEntries(Object.entries(entry.sessions ?? {}).filter(([id]) => named.has(id)));
+}
+
+// Adds `session` to `item`; true if it wasn't there.
+function addSession(item, id) {
+  if (!id || item.sessions?.includes(id)) return false;
+  item.sessions = [...(item.sessions ?? []), id];
+  return true;
+}
+
 // `restore`: a dismissed URL found again comes back. Asking for it (adding by hand, Scan) says the
 // person wants it; the timer only keeps a removed link from returning on its own.
-export function merge(found, manual, restore = manual) {
+// `session` ({ id, title }): the session whose terminal showed `found`. A link records every session
+// that showed it; one added by hand has none.
+export function merge(found, manual, restore = manual, session = null) {
   const state = loadState(), now = Date.now();
   let changed = false;
   for (const [space, list] of found) {
     const entry = state.spaces[space] ?? { items: [], dismissed: [] };
-    const known = new Set(entry.items.map((i) => i.url));
+    const items = entry.items.map((i) => ({ ...i }));
+    const byUrl = new Map(items.map((i) => [i.url, i]));
     const dismissed = new Set(entry.dismissed);
     const added = [];
+    let touched = false;
     for (const f of list) {
-      if (known.has(f.url) || (!restore && dismissed.has(f.url))) continue;
-      known.add(f.url);
-      added.push({ ...f, at: now, ...(manual ? { manual: true } : {}) });
+      const item = byUrl.get(f.url);
+      if (item) { touched = addSession(item, session?.id) || touched; continue; }
+      if (!restore && dismissed.has(f.url)) continue;
+      const fresh = { ...f, at: now, ...(manual ? { manual: true } : {}) };
+      addSession(fresh, session?.id);
+      byUrl.set(f.url, fresh);
+      added.push(fresh);
     }
-    if (!added.length) continue;
+    const sessions = { ...entry.sessions };
+    if (session?.id && (touched || added.length || session.title !== (sessions[session.id] ?? session.title))) {
+      sessions[session.id] = session.title;
+      touched = true;
+    }
+    if (!added.length && !touched) continue;
     // No URL is dropped for being a prefix of another: .../pull/12 and MOD-12 are as valid as
     // .../pull/123 and MOD-123, and the text alone can't tell them from a cut one. Wrapped URLs
     // are rejoined by unwrap() and ones shortened with "…" are skipped by extract().
-    state.spaces[space] = {
-      items: [...added, ...entry.items],
-      dismissed: restore ? entry.dismissed.filter((u) => !known.has(u)) : entry.dismissed,
+    const next = {
+      ...entry,
+      items: [...added, ...items],
+      dismissed: restore ? entry.dismissed.filter((u) => !byUrl.has(u)) : entry.dismissed,
     };
+    state.spaces[space] = { ...next, sessions: keepTitles({ ...next, sessions }) };
     changed = true;
   }
   if (changed) setShared(STATE, state);
@@ -357,13 +396,14 @@ export class Collector {
         while (this.queue.size) {
           const [address, space] = this.queue.entries().next().value;
           this.queue.delete(address);
+          const session = sessionOf(address);
           const r = await hc(["read", address, "--json", "--lines", HISTORY_LINES]).catch(() => null);
           if (r?.code !== 0) continue;
           let text;
           try { text = JSON.parse(r.stdout).text ?? ""; } catch { continue; }
           const seen = extract(text, this.rules);
           const hidden = await this.resolve(address, space, seen).catch(() => []);
-          merge(new Map([[space, [...seen.found, ...hidden]]]), false, this.restore);
+          merge(new Map([[space, [...seen.found, ...hidden]]]), false, this.restore, session);
         }
       } finally {
         this.reading = false;
