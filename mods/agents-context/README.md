@@ -2,7 +2,8 @@
 
 A copy of herdr's `agents` sidebar list. Each Claude Code row gets a second line:
 how full the context is, and how much life the prompt cache has left. Inactive sessions
-(Claude gone, its shell still there) are listed with a Resume button. Resume acts only when
+(Claude gone, its shell still there) are listed dimmed with a Resume button: by space, at the end
+of their space's group; by priority, in their own Inactive section. Resume acts only when
 the shell is at its prompt; with another program in front it says the terminal is busy.
 
 It needs no Claude hook, status line or particular shell.

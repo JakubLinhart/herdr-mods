@@ -164,7 +164,7 @@ function inactiveSessions(all, listed, paneList) {
       const pane = paneList.find((p) => p.terminal === k.address);
       const at = pane && where.get(pane.tab);
       const l = k.labels;
-      return { address: k.address, session: l["claude.session"], cwd: l["claude.cwd"], title: l["claude.title"] || `Session ${l["claude.session"].slice(0, 8)}`, space: at?.space ?? "", spaceName: at?.name ?? "", order: at?.order ?? Infinity, here: pane?.cwd, shell: k.argv?.[0] };
+      return { asleep: true, address: k.address, session: l["claude.session"], cwd: l["claude.cwd"], title: l["claude.title"] || `Session ${l["claude.session"].slice(0, 8)}`, space: at?.space ?? "", spaceName: at?.name ?? "", order: at?.order ?? Infinity, here: pane?.cwd, shell: k.argv?.[0] };
     })
     .sort((x, y) => x.order - y.order);
 }
@@ -667,6 +667,52 @@ export default class Agents extends View {
         .when(Boolean(info), (el) => el.child(info));
     };
 
+    // Inactive: sessions waiting at a shell. Click to go there; Resume starts Claude in it.
+    // Dimmed, so they read apart from live agents when they share a space's group.
+    const asleep = collapsed ? [] : inactiveSessions(all, this.listed, paneList);
+    // The Claude icon keeps their titles in line with the agents' (the terminal's own program is now its shell).
+    const claudeIcon = () => icon(all.find((k) => k.program?.key === "claude")?.program, 16, t.foreground) ?? div().size(16).flex_none();
+    const sleepRow = (s) => h_flex()
+      .id(`in-${s.address}`)
+      .h(30)
+      .px(8)
+      .gap(9)
+      .flex_none()
+      .rounded(8)
+      .items_center()
+      .opacity(this.hovered === s.address ? 1 : 0.6)
+      .cursor_pointer()
+      .hover((el) => el.bg(t.hover))
+      .on_hover((on, cx) => {
+        if (on) this.hovered = s.address;
+        else if (this.hovered === s.address) this.hovered = null;
+        cx.notify();
+      })
+      .on_click(() => run("pane.focus", { terminal: s.address }))
+      .child(claudeIcon())
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(s.title))
+      .child(this.hovered === s.address
+        ? div()
+          .id(`resume-${s.address}`)
+          .flex_none()
+          .px(6)
+          .h(18)
+          .rounded(5)
+          .text_size(10.5)
+          .font_semibold()
+          .text_color(t.foreground)
+          .bg(t.raised)
+          .flex()
+          .items_center()
+          .hover((el) => el.bg(t.selected))
+          .tooltip(`claude --resume ${s.session}`)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            cx.spawn(async () => { await resumeSession(s); });
+          })
+          .child("Resume")
+        : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim + "80"));
+
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
     // space are next to each other in agents(), so neighbours make a group.
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
@@ -674,7 +720,23 @@ export default class Agents extends View {
       const r = rankOf(a) || RANK.idle;
       const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a], space: byPriority ? undefined : a.space });
+    }
+    // By space, inactive sessions close their space's group; a space with only inactive ones gets
+    // a group where the spaces list has it. By priority they keep their own section, below.
+    if (!byPriority) {
+      const at = new Map(spaces().map((s, i) => [s.id, i]));
+      const pos = (id) => at.get(id) ?? Infinity;
+      for (const s of asleep) {
+        const id = `sp-${s.space || "none"}`;
+        let g = groups.find((x) => x.id === id);
+        if (!g) {
+          g = { id, label: s.spaceName || "Not in a tab", status: null, members: [], space: s.space };
+          const i = groups.findIndex((x) => x.space != null && pos(x.space) > pos(s.space));
+          i < 0 ? groups.push(g) : groups.splice(i, 0, g);
+        }
+        g.members.push(s);
+      }
     }
 
     // Section headers start folded; the ones opened are kept across restarts. Loaded here, not
@@ -729,49 +791,9 @@ export default class Agents extends View {
     };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(isOpen(g.id) ? g.members.flatMap(withKids) : [])]);
+      : groups.flatMap((g) => [header(g), ...(isOpen(g.id) ? g.members.flatMap((m, i) => (m.asleep ? [sleepRow(m)] : withKids(m, i))) : [])]);
 
-    // Inactive: sessions waiting at a shell. Click to go there; Resume starts Claude in it.
-    const asleep = collapsed ? [] : inactiveSessions(all, this.listed, paneList);
-    const sleepRow = (s) => h_flex()
-      .id(`in-${s.address}`)
-      .h(30)
-      .px(8)
-      .gap(9)
-      .flex_none()
-      .rounded(8)
-      .items_center()
-      .cursor_pointer()
-      .hover((el) => el.bg(t.hover))
-      .on_hover((on, cx) => {
-        if (on) this.hovered = s.address;
-        else if (this.hovered === s.address) this.hovered = null;
-        cx.notify();
-      })
-      .on_click(() => run("pane.focus", { terminal: s.address }))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(s.title))
-      .child(this.hovered === s.address
-        ? div()
-          .id(`resume-${s.address}`)
-          .flex_none()
-          .px(6)
-          .h(18)
-          .rounded(5)
-          .text_size(10.5)
-          .font_semibold()
-          .text_color(t.foreground)
-          .bg(t.raised)
-          .flex()
-          .items_center()
-          .hover((el) => el.bg(t.selected))
-          .tooltip(`claude --resume ${s.session}`)
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            cx.spawn(async () => { await resumeSession(s); });
-          })
-          .child("Resume")
-        : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim + "80"));
-    // A space's name under the Inactive header, folding its sessions like the agent groups do;
+    // By priority: a space's name under the Inactive header, folding its sessions like the agent groups do;
     // smaller than a section header so the nesting reads.
     const spaceLabel = (id, name, count) => {
       const open = isOpen(id);
@@ -796,7 +818,7 @@ export default class Agents extends View {
         .child(div().flex_1())
         .when(!open, (el) => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(10).flex_none()));
     };
-    if (asleep.length) {
+    if (byPriority && asleep.length) {
       const g = { id: "sec-inactive", label: "Inactive", status: null, members: asleep };
       // No divider when nothing is above it.
       rows.push(header(g, { divider: rows.length > 0, glyph: "mods/workspace-chrome/clock.svg" }));
