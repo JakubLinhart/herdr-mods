@@ -1,4 +1,4 @@
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
 
@@ -13,6 +13,7 @@ function find(node, id) {
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+const TAB_GAP = 3;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -34,6 +35,36 @@ export default class Tabs extends View {
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    this.shown = [];
+    this.widths = new Map();
+    this.edges = { left: [], right: [] };
+  }
+
+  // Hidden-tab counts, ported from the shipped sheet-tabs (0.1.21); the shipped tabs has none.
+  // The scroll position only settles after layout: look once things have moved.
+  measure(cx) {
+    if (!this.shown.length || this.measuring) return;
+    this.measuring = cx.timer.after(30, cx => {
+      this.measuring = null;
+      const next = this.hidden(), key = e => `${e.left}|${e.right}`;
+      if (key(next) !== key(this.edges)) { this.edges = next; cx.notify(); }
+    });
+  }
+
+  // Tabs at least partly scrolled out of view on each side, nearest first.
+  hidden() {
+    const off = this.scroll.offset().x, view = this.scroll.viewport_size().width;
+    const left = [], right = [];
+    if (view <= 0) return { left, right };
+    let x = 0;
+    for (const { id } of this.shown) {
+      const w = this.widths.get(id);
+      if (w === undefined) return this.edges;
+      if (x < off - 1) left.unshift(id);
+      else if (x + w > off + view + 1) right.push(id);
+      x += w + TAB_GAP;
+    }
+    return { left, right };
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -87,7 +118,7 @@ export default class Tabs extends View {
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -107,7 +138,11 @@ export default class Tabs extends View {
       const name = label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
+        .on_size_change((size, cx) => {
+          this.widths.set(c.id, size.width / settings().zoom);
+          if (i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
+          this.measure(cx);
+        })
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -123,7 +158,28 @@ export default class Tabs extends View {
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
+    this.shown = shown;
+    const ids = new Set(shown.map(tab => tab.id));
+    for (const id of this.widths.keys()) if (!ids.has(id)) this.widths.delete(id);
+    if (!shown.length) {
+      this.measuring?.cancel();
+      this.measuring = null;
+      this.edges = { left: [], right: [] };
+    }
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    const shape = `${[...ids]}|${selected}|${this.rowWidth}`;
+    if (shape !== this.shape) { this.shape = shape; this.measure(cx); }
+    const hiddenLeft = this.edges.left.filter(id => ids.has(id)), hiddenRight = this.edges.right.filter(id => ids.has(id));
+    // How many tabs are off that side; a click lists them in sheet-tabs' own popup.
+    const more = (side, hidden) => h_flex().id(`more-${side}`).h(22).px(7).flex_none().items_center().rounded(11).text_size(11.5).font_medium()
+      .bg(t.raised).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .accessibility_label(`${hidden.length} more tabs`).tooltip(`${hidden.length} more`)
+      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "sheet-tabs", kind: "popup", width: 220,
+        height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }))
+      .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
+    const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+    const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
+      .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -142,11 +198,17 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .on_size_change(({ width }, cx) => { if (width !== this.rowWidth) { this.rowWidth = width; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
-      .on_scroll_wheel(e => this.wheel(e))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
-        .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item)))
+      .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
+      .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
+      .child(div().relative().flex_1().min_w(0).h_full()
+        .child(h_flex().id("tab-scroll").h_full().items_center().gap(TAB_GAP).overflow_x_scroll().track_scroll(this.scroll)
+          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
+          .children(shown.map(item)))
+        .when(hiddenLeft.length > 0, el => el.child(fade("left")))
+        .when(hiddenRight.length > 0, el => el.child(fade("right"))))
+      .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
