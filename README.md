@@ -1,6 +1,6 @@
 # herdr-mods
 
-Herdr mods for working with Claude Code: context, prompt-cache state and cost per session and space, resuming sessions, and links collected per space. Plus the `main-claude` layout that uses them, and `clone-bases/`, the Herdr files the modified mods were copied from.
+Herdr mods for working with Claude Code: context, prompt-cache state and cost per session and space, resuming sessions, and links collected per session. Plus the `main-claude` layout that uses them, and `clone-bases/`, the Herdr files the modified mods were copied from.
 
 Why the mods look the way they do: `AGENTS.local.md`.
 
@@ -12,7 +12,7 @@ Why the mods look the way they do: `AGENTS.local.md`.
 | Inactive Claude sessions with Resume, closed sessions popup | `mods/agents-context/` | `agents` 0.1.21 | — |
 | Claude cost per space | `mods/spaces-cost/` | `spaces` 0.1.21 | — |
 | Resume Claude sessions after a crash or restart | `mods/spaces-cost/restore.js` | `spaces` 0.1.21 | labels set by `agents-context` |
-| Links panel per space | `mods/space-links/` | nothing (a new mod) | its collector block in the layout |
+| Links panel per session | `mods/space-links/` | nothing (a new mod) | its collector block in the layout |
 | Links button in the tab bar | `mods/tabs-links/` | `tabs` 0.1.21 | `space-links` |
 | Hidden-tab counts instead of a scrollbar | `mods/tabs-links/` | `tabs` 0.1.21 | shipped `sheet-tabs` (its popup) |
 | Copy Claude session ID in the terminal menu | `mods/menu-claude/` | `menu` 0.1.21 | — |

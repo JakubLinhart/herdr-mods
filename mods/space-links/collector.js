@@ -8,7 +8,11 @@
 // that one is missing has that session's transcript searched, once per hint: see Collector.resolve.
 import { agents, terminals, spaces, machines, hc, home, readTextFile, appHome, shared, setShared, checking } from "herdr";
 
-export const STATE = "links.v1";
+// Links by session (the agent rows of the agents list): { sessions: { [key]: { title, space, at,
+// items, dismissed } } }. Per space was too noisy: a space collects every session ever run in it.
+export const STATE = "links.v2";
+// The per-space state before it, imported once and left in place.
+const OLD_STATE = "links.v1";
 export const CONFIG = () => `${appHome()}/mods/space-links/config.json`;
 // A cap, not a cost: a read returns only what the terminal holds (129 to 1,158 lines when measured).
 const HISTORY_LINES = "2000";
@@ -190,13 +194,23 @@ const MAX_TRIED = 1000;
 
 // The session a terminal shows (agents-context labels Claude's, nav's hook labels nav's). Its title
 // is taken when the terminal is read, so it's never older than that terminal's last turn.
-function sessionOf(address) {
+// An agent with no session label keeps its links per terminal.
+export function sessionOf(address) {
   const l = terminals().find((t) => t.address === address)?.labels ?? {};
   for (const app of ["claude", "nav"]) {
     const id = l[`${app}.session`];
     if (id) return { id, title: l[`${app}.title`] ?? "" };
   }
-  return null;
+  return { id: `term:${address}`, title: agents().find((a) => a.address === address)?.title ?? "" };
+}
+
+// A session's name when it has no title. `space:<id>` holds links imported from links.v1 that
+// no session showed (added by hand, or collected before sessions were recorded).
+export function titleOf(key, entry) {
+  if (entry?.title) return entry.title;
+  if (key.startsWith("space:")) return "No session";
+  if (key.startsWith("term:")) return "Terminal";
+  return `Session ${key.slice(0, 8)}`;
 }
 
 export function classify(url, rules) {
@@ -210,7 +224,7 @@ export function classify(url, rules) {
 
 export function loadState() {
   const s = shared(STATE);
-  return s && typeof s === "object" && s.spaces ? s : { spaces: {} };
+  return s && typeof s === "object" && s.sessions ? s : { sessions: {} };
 }
 
 // A dismissed URL only matters while some agent's history still shows it, so the newest few
@@ -218,72 +232,77 @@ export function loadState() {
 const MAX_DISMISSED = 200;
 export const capDismissed = (urls) => urls.slice(-MAX_DISMISSED);
 
-// Closed spaces' links. Only when every machine answered: a space away isn't a closed one.
-function dropClosedSpaces() {
+// Splits links.v1 by the sessions each link recorded. Links with none go to their space's
+// `space:<id>` entry, shown only in the space view. links.v1 is left as it was.
+function migrate() {
+  if (shared(STATE)) return;
+  const sessions = {};
+  for (const [space, e] of Object.entries(shared(OLD_STATE)?.spaces ?? {})) {
+    for (const { sessions: ids = [], ...item } of e.items ?? []) {
+      for (const key of ids.length ? ids : [`space:${space}`]) {
+        if (!sessions[key]) {
+          const title = key.startsWith("space:") ? "" : e.sessions?.[key] ?? "";
+          sessions[key] = { title, space, at: 0, items: [], dismissed: capDismissed(e.dismissed ?? []) };
+        }
+        sessions[key].items.push(item);
+        sessions[key].at = Math.max(sessions[key].at, item.at ?? 0);
+      }
+    }
+  }
+  setShared(STATE, { sessions });
+}
+
+// Sessions kept besides live ones; the least recently added to go first.
+const MAX_SESSIONS = 300;
+
+// Sessions of closed spaces, and the oldest past MAX_SESSIONS. Only when every machine answered:
+// a space away isn't a closed one.
+function prune() {
   const all = machines();
   if (!all.length || !all.every((m) => m.layout === "ready")) return;
   const ids = new Set(spaces().map((s) => s.id));
   const state = loadState();
-  const gone = Object.keys(state.spaces).filter((id) => !ids.has(id));
+  const keys = Object.keys(state.sessions);
+  const gone = keys.filter((k) => !ids.has(state.sessions[k].space));
+  const kept = keys.filter((k) => ids.has(state.sessions[k].space));
+  if (kept.length > MAX_SESSIONS) {
+    const live = new Set(agents().map((a) => sessionOf(a.address).id));
+    const old = kept.filter((k) => !live.has(k)).sort((a, b) => state.sessions[a].at - state.sessions[b].at);
+    gone.push(...old.slice(0, kept.length - MAX_SESSIONS));
+  }
   if (!gone.length) return;
-  for (const id of gone) delete state.spaces[id];
+  for (const k of gone) delete state.sessions[k];
   setShared(STATE, state);
 }
 
-// Titles of the sessions some item still names; the others went with their links.
-function keepTitles(entry) {
-  const named = new Set(entry.items.flatMap((i) => i.sessions ?? []));
-  return Object.fromEntries(Object.entries(entry.sessions ?? {}).filter(([id]) => named.has(id)));
-}
-
-// Adds `session` to `item`; true if it wasn't there.
-function addSession(item, id) {
-  if (!id || item.sessions?.includes(id)) return false;
-  item.sessions = [...(item.sessions ?? []), id];
-  return true;
-}
-
+// Adds `list` to session `key`, and records the session's title and the space it's in now.
 // `restore`: a dismissed URL found again comes back. Asking for it (adding by hand, Scan) says the
 // person wants it; the timer only keeps a removed link from returning on its own.
-// `session` ({ id, title }): the session whose terminal showed `found`. A link records every session
-// that showed it; one added by hand has none.
-export function merge(found, manual, restore = manual, session = null) {
+export function merge(key, list, { manual = false, restore = manual, title = "", space = null } = {}) {
   const state = loadState(), now = Date.now();
-  let changed = false;
-  for (const [space, list] of found) {
-    const entry = state.spaces[space] ?? { items: [], dismissed: [] };
-    const items = entry.items.map((i) => ({ ...i }));
-    const byUrl = new Map(items.map((i) => [i.url, i]));
-    const dismissed = new Set(entry.dismissed);
-    const added = [];
-    let touched = false;
-    for (const f of list) {
-      const item = byUrl.get(f.url);
-      if (item) { touched = addSession(item, session?.id) || touched; continue; }
-      if (!restore && dismissed.has(f.url)) continue;
-      const fresh = { ...f, at: now, ...(manual ? { manual: true } : {}) };
-      addSession(fresh, session?.id);
-      byUrl.set(f.url, fresh);
-      added.push(fresh);
-    }
-    const sessions = { ...entry.sessions };
-    if (session?.id && (touched || added.length || session.title !== (sessions[session.id] ?? session.title))) {
-      sessions[session.id] = session.title;
-      touched = true;
-    }
-    if (!added.length && !touched) continue;
-    // No URL is dropped for being a prefix of another: .../pull/12 and MOD-12 are as valid as
-    // .../pull/123 and MOD-123, and the text alone can't tell them from a cut one. Wrapped URLs
-    // are rejoined by unwrap() and ones shortened with "…" are skipped by extract().
-    const next = {
-      ...entry,
-      items: [...added, ...items],
-      dismissed: restore ? entry.dismissed.filter((u) => !byUrl.has(u)) : entry.dismissed,
-    };
-    state.spaces[space] = { ...next, sessions: keepTitles({ ...next, sessions }) };
-    changed = true;
+  const entry = state.sessions[key];
+  const items = entry?.items ?? [], dismissed = new Set(entry?.dismissed ?? []);
+  const known = new Set(items.map((i) => i.url));
+  const added = [];
+  for (const f of list) {
+    if (known.has(f.url) || (!restore && dismissed.has(f.url))) continue;
+    known.add(f.url);
+    added.push({ ...f, at: now, ...(manual ? { manual: true } : {}) });
   }
-  if (changed) setShared(STATE, state);
+  const moved = entry && ((title && title !== entry.title) || (space && space !== entry.space));
+  if (!added.length && !moved) return;
+  // No URL is dropped for being a prefix of another: .../pull/12 and MOD-12 are as valid as
+  // .../pull/123 and MOD-123, and the text alone can't tell them from a cut one. Wrapped URLs
+  // are rejoined by unwrap() and ones shortened with "…" are skipped by extract().
+  const found = new Set(list.map((f) => f.url));
+  state.sessions[key] = {
+    title: title || entry?.title || "",
+    space: space ?? entry?.space ?? null,
+    at: added.length ? now : entry.at,
+    items: [...added, ...items],
+    dismissed: restore ? [...dismissed].filter((u) => !found.has(u)) : [...dismissed],
+  };
+  setShared(STATE, state);
 }
 
 export class Collector {
@@ -298,8 +317,8 @@ export class Collector {
   // Hidden links for the hints this screen showed, from the agent's Claude transcript. Hints whose
   // link is already known (on screen, listed or dismissed) or that were searched before are
   // skipped, so the transcript is read only when a new hint appears: rarely, not every turn.
-  async resolve(address, space, { found, hints }) {
-    const entry = loadState().spaces[space];
+  async resolve(address, key, { found, hints }) {
+    const entry = loadState().sessions[key];
     // Scan brings dismissed links back, so for it they aren't known. It's asked for, not timed,
     // so it searches again what it searched before.
     const dismissed = this.restore ? [] : entry?.dismissed ?? [];
@@ -374,7 +393,7 @@ export class Collector {
   // terminals, so a jump doesn't say how many changes happened. Agents seen for the first time are
   // read too (what's on screen at start).
   collect(cx) {
-    dropClosedSpaces();
+    prune();
     if (!this.rules.length) return;
     const list = agents();
     for (const a of list) {
@@ -402,8 +421,8 @@ export class Collector {
           let text;
           try { text = JSON.parse(r.stdout).text ?? ""; } catch { continue; }
           const seen = extract(text, this.rules);
-          const hidden = await this.resolve(address, space, seen).catch(() => []);
-          merge(new Map([[space, [...seen.found, ...hidden]]]), false, this.restore, session);
+          const hidden = await this.resolve(address, session.id, seen).catch(() => []);
+          merge(session.id, [...seen.found, ...hidden], { restore: this.restore, title: session.title, space });
         }
       } finally {
         this.reading = false;
@@ -416,6 +435,7 @@ export class Collector {
 // Call once from an always-shown mod's init(props, cx).
 export function startCollector(cx) {
   if (checking()) return;
+  migrate();
   const collector = new Collector();
   cx.spawn(async (cx) => {
     await collector.loadConfig();
