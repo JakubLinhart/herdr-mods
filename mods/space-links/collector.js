@@ -253,26 +253,35 @@ function migrate() {
 }
 
 // Sessions kept besides live ones; the least recently added to go first.
-const MAX_SESSIONS = 300;
+const MAX_SESSIONS = 500;
+// A closed space's sessions stay this long, as Closed sessions lists them: Radar finds a PR's
+// sessions here, and a closed one can still be reopened from it.
+const KEEP_CLOSED_MS = 28 * 86400000;
 
-// Sessions of closed spaces, and the oldest past MAX_SESSIONS. Only when every machine answered:
-// a space away isn't a closed one.
+// Sessions whose space closed more than KEEP_CLOSED_MS ago, and the oldest past MAX_SESSIONS.
+// Only when every machine answered: a space away isn't a closed one. `closedAt` marks when the
+// space was first seen gone; a session read again in a live space loses it (merge records the space).
 function prune() {
   const all = machines();
   if (!all.length || !all.every((m) => m.layout === "ready")) return;
   const ids = new Set(spaces().map((s) => s.id));
-  const state = loadState();
+  const state = loadState(), now = Date.now();
+  let changed = false;
+  for (const e of Object.values(state.sessions)) {
+    const closed = !ids.has(e.space);
+    if (closed && !e.closedAt) { e.closedAt = now; changed = true; }
+    else if (!closed && e.closedAt) { delete e.closedAt; changed = true; }
+  }
   const keys = Object.keys(state.sessions);
-  const gone = keys.filter((k) => !ids.has(state.sessions[k].space));
-  const kept = keys.filter((k) => ids.has(state.sessions[k].space));
+  const gone = keys.filter((k) => now - (state.sessions[k].closedAt ?? now) > KEEP_CLOSED_MS);
+  const kept = keys.filter((k) => !gone.includes(k));
   if (kept.length > MAX_SESSIONS) {
     const live = new Set(agents().map((a) => sessionOf(a.address).id));
     const old = kept.filter((k) => !live.has(k)).sort((a, b) => state.sessions[a].at - state.sessions[b].at);
     gone.push(...old.slice(0, kept.length - MAX_SESSIONS));
   }
-  if (!gone.length) return;
   for (const k of gone) delete state.sessions[k];
-  setShared(STATE, state);
+  if (gone.length || changed) setShared(STATE, state);
 }
 
 // Adds `list` to session `key`, and records the session's title and the space it's in now.
