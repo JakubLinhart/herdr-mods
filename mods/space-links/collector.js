@@ -188,9 +188,11 @@ function transcriptOf(address) {
   const id = l["claude.session"], cwd = l["claude.cwd"];
   return SESSION_ID.test(id ?? "") && cwd ? { id, path: `${home()}/.claude/projects/${slug(cwd)}/${id}.jsonl` } : null;
 }
-const PAGE = 2000; // lines per `hc file read`; it also stops at 8 MB
-// Hints already searched for, by session. Kept in memory: a reload searches each hint once more.
+// lines per `hc file read`. Small on purpose: each page is parsed on the window's one script thread, and a transcript line can be 10 KB or more, so 2000 lines (up to 8 MB) could stall typing in every pane; the window gets a turn between pages.
+const PAGE = 100;
+// Hints already searched for, by session (localStorage key TRIED).
 const MAX_TRIED = 1000;
+const TRIED = "tried.v1";
 
 // The session a terminal shows (agents-context labels Claude's, nav's hook labels nav's). Its title
 // is taken when the terminal is read, so it's never older than that terminal's last turn.
@@ -320,7 +322,12 @@ export class Collector {
     this.restore = restore;
     this.rules = []; this.error = null; this.checkMs = DEFAULT_CHECK_SECONDS * 1000;
     this.seq = new Map(); this.queue = new Map(); this.reading = false;
+    // Kept across restarts for the timed collector: forgetting them sent every restored session
+    // through a whole-transcript search again, all at once. Scan (restore) searches regardless.
     this.tried = new Set();
+    if (!restore) {
+      try { this.tried = new Set(JSON.parse(localStorage.getItem(TRIED) ?? "[]")); } catch { /* start empty */ }
+    }
   }
 
   // Hidden links for the hints this screen showed, from the agent's Claude transcript. Hints whose
@@ -338,6 +345,7 @@ export class Collector {
     if (!open.length) return [];
     for (const h of open) this.tried.add(`${t.id}\u0000${h.key}`);
     while (this.tried.size > MAX_TRIED) this.tried.delete(this.tried.values().next().value);
+    if (!this.restore) localStorage.setItem(TRIED, JSON.stringify([...this.tried]));
 
     // Candidate links per hint, by URL. A rule's pattern runs once per page for all its hints.
     const links = new Map(open.map((h) => [h, new Map()]));

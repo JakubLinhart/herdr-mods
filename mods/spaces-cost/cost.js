@@ -25,7 +25,10 @@ import * as fs from "fs/promises";
 const STATE = "space-cost.v4";
 const DIR = () => `${appHome()}/mods/spaces-cost`;
 const DEFAULTS = { refreshMinutes: 5, fullEveryMinutes: 60, checkSeconds: 2 };
-const PAGE = 2000; // lines per `hc file read`; it also stops at 8 MB
+// lines per `hc file read`. Small on purpose: each page is parsed on the window's one script thread, and a transcript line can be 10 KB or more, so 2000 lines (up to 8 MB) could stall typing in every pane; the window gets a turn between pages.
+const PAGE = 100;
+const READS = "reads.v1"; // localStorage: CostTracker.reads, see restoreReads()
+const KEEP_SEEN = 200;
 
 // The same test as in restore.js, agents-context and menu-claude, so all four agree on which
 // terminals run Claude. Herdr names it in different fields depending on where it's read
@@ -93,6 +96,29 @@ export class CostTracker {
     this.lastFull = 0; // 0: the first scan after a reload is a full one
     this.due = true; // a turn ended (or anything else worth a scan) since the last scan
     this.pending = false; // a scan is waiting for its slot or running
+    this.restoreReads();
+  }
+
+  // Where each transcript was read up to, kept across restarts: a full first scan reread every
+  // live transcript at once, tens of MB each, just as restored sessions were starting. The hourly
+  // full pass still corrects drift. Only the newest message ids are kept: a message's repeated
+  // usage lines are adjacent, and older ids don't come back.
+  restoreReads() {
+    if (checking()) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(READS) ?? "null");
+      if (!saved || saved.v !== 1 || !Array.isArray(saved.reads)) return;
+      for (const [path, r] of saved.reads) {
+        this.reads.set(path, { next: r.next, usd: r.usd, cutoff: r.cutoff, seen: new Set(r.seen), unpriced: new Set(r.unpriced) });
+      }
+      this.lastFull = saved.lastFull ?? 0;
+    } catch { this.reads.clear(); }
+  }
+
+  saveReads() {
+    const reads = [...this.reads].map(([path, r]) =>
+      [path, { next: r.next, usd: r.usd, cutoff: r.cutoff, seen: [...r.seen].slice(-KEEP_SEEN), unpriced: [...r.unpriced] }]);
+    localStorage.setItem(READS, JSON.stringify({ v: 1, lastFull: this.lastFull, reads }));
   }
 
   // Polls because a folded sidebar may not render and mods get no agent events (herdr-app
@@ -258,6 +284,7 @@ export class CostTracker {
     }
     const after = JSON.stringify(state);
     if (after !== before) setShared(STATE, state);
+    this.saveReads();
     // Only once the import is saved, so a scan that fails before this doesn't lose it.
     if (migrating) setShared(MIGRATED, true);
     return after !== before;

@@ -42,6 +42,58 @@ async function probeWindow(bin, cwd, settings, model) {
   return Math.round(Number(m[1]) * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] ?? 1));
 }
 
+// A probe is a whole second Claude startup (hooks, plugins), and every running Claude reacts to
+// it: measured 2026-12-12, each probe spiked all sessions and herdr-app for seconds. So a size,
+// once probed, is kept across restarts with a fingerprint of the settings files that could change
+// it, and probed again only when that fingerprint changes, or after RECHECK_MS for what no file
+// shows (environment variables). Probes wait PROBE_DELAY_MS, so they don't land on an agent's
+// own startup, and run one at a time.
+const PROBE_DELAY_MS = 15000;
+const RECHECK_MS = 86400000;
+const MAX_SIZES = 200;
+const SIZES = "windows.v2"; // localStorage: setup key -> { size, fp, at }
+
+function setupOf(argv, cwd, model) {
+  const own = argv?.[0] && /^claude(\.exe)?$/i.test(argv[0].split(/[\\/]/).pop()) ? argv[0] : "claude";
+  const settings = settingsArg(argv);
+  return { own, settings, key: [own, cwd, settings, model].join("\u0000") };
+}
+
+// Settings files Claude merges into its effective window, in no particular order: managed, user,
+// project and local, and --settings (a file, or inline JSON).
+function settingsFiles(cwd, settings) {
+  const platform = window()?.platform;
+  const managed = platform === "windows" ? "C:/Program Files/ClaudeCode/managed-settings.json"
+    : platform === "macos" ? "/Library/Application Support/ClaudeCode/managed-settings.json"
+    : "/etc/claude-code/managed-settings.json";
+  const files = [managed, `${home()}/.claude/settings.json`];
+  if (cwd) files.push(`${cwd}/.claude/settings.json`, `${cwd}/.claude/settings.local.json`);
+  if (settings && !settings.trim().startsWith("{")) files.push(settings);
+  return files;
+}
+
+// A short hash of those files' contents (a missing file counts as empty).
+async function fingerprint(cwd, settings) {
+  let text = settings?.trim().startsWith("{") ? settings : "";
+  for (const f of settingsFiles(cwd, settings)) {
+    let body = "";
+    try { body = (await readTextFile(f)) ?? ""; } catch { /* missing or unreadable */ }
+    text += `\u0000${f}\u0000${body}`;
+  }
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+// lines per `hc file read`. Small on purpose: each page is parsed on the window's one script thread, and a transcript line can be 10 KB or more, so 2000 lines (up to 8 MB) could stall typing in every pane; the window gets a turn between pages.
+const PAGE = 100;
+// One page of a transcript, or null. A read past the end fails with the line count on stderr.
+async function readLines(file, offset, limit) {
+  const got = await hc(["file", "read", file, "--json", "--offset", String(offset), "--limit", String(limit)]);
+  const out = JSON.parse((got.code === 0 ? got.stdout : got.stderr) || "{}");
+  return out.error ? null : out;
+}
+
 // Newest main-thread API response: context used, the model, when it landed (the cache clock
 // starts there), and from the newest cache write whether the cache lives 5 minutes or an hour
 // (ttl null: no cache write in this text; the caller keeps the one it saw before).
@@ -222,7 +274,11 @@ export default class Agents extends View {
     this.seen = new Map(); // address -> { key, pid: Claude's, shell: the shell's pid }
     this.paths = new Map(); // session id -> transcript path
     this.usages = new Map(); // transcript path -> { next: first unread line, u: newest usage }
-    this.windows = new Map(); // setup key -> Promise of its context window in tokens, or null
+    this.windows = new Map(); // setup key -> Promise of this load's probe: its window in tokens, or null
+    localStorage.removeItem("windows"); // v1: sizes without a fingerprint
+    try { this.sizes = JSON.parse(localStorage.getItem(SIZES) ?? "{}"); } catch { this.sizes = {}; }
+    if (!this.sizes || typeof this.sizes !== "object" || Array.isArray(this.sizes)) this.sizes = {};
+    this.probes = Promise.resolve(); // the probe queue's tail
   }
 
   // Runs on every redraw but only compares: files are read for a terminal whose Claude process,
@@ -236,13 +292,13 @@ export default class Agents extends View {
       const prev = this.seen.get(k.address);
       if (prev?.key === key) continue;
       this.seen.set(k.address, { ...prev, key, ...(claude ? { pid: k.foreground.pid, shell: k.pid } : { pid: null }) });
-      if (claude) cx.spawn(async (cx) => { await this.refresh(k); cx.notify(); });
+      if (claude) cx.spawn(async (cx) => { await this.refresh(k, cx); cx.notify(); });
       // Claude left this same shell: forget the session only if it exited cleanly.
       else if (prev?.pid && prev.shell === k.pid) cx.spawn(async (cx) => { await this.ended(k, prev.pid); cx.notify(); });
     }
   }
 
-  async refresh(k) {
+  async refresh(k, cx) {
     const pid = k.foreground.pid;
     let s;
     try { s = JSON.parse(await fs.readFile(`${home()}/.claude/sessions/${pid}.json`, "utf8")); } catch { return; }
@@ -266,18 +322,23 @@ export default class Agents extends View {
     // Reread at each turn end, so an edited cost.json shows without a reload; one small file.
     try { this.prices = JSON.parse((await readTextFile(PRICES())) ?? "null") ?? this.prices; } catch { /* keep the last */ }
     // Show the cache straight away; the % follows once the window is known (a first probe takes seconds).
-    const known = this.ctx.get(k.address);
-    this.ctx.set(k.address, { ...u, size: known?.size ?? null, pct: known?.size ? Math.round((100 * u.used) / known.size) : null });
-    const size = await this.windowFor(k.foreground.argv, s.cwd, u.model);
+    const setup = setupOf(k.foreground.argv, s.cwd, u.model);
+    const saved = this.sizes[setup.key];
+    const shown = saved?.size ?? this.ctx.get(k.address)?.size ?? null;
+    this.ctx.set(k.address, { ...u, size: shown, pct: shown ? Math.round((100 * u.used) / shown) : null });
+    cx.notify();
+    const fp = await fingerprint(s.cwd, setup.settings);
+    if (saved && saved.fp === fp && Date.now() - saved.at < RECHECK_MS) return;
+    const size = (await this.windowFor(setup, fp, s.cwd, u.model, cx)) ?? shown;
     if (this.ctx.get(k.address)?.last === u.last) this.ctx.set(k.address, { ...u, size, pct: size ? Math.round((100 * u.used) / size) : null });
   }
 
   // The newest usage, reading only lines added since the last call: a long session's transcript
   // runs to tens of MB, too much to reread on every turn. `hc file read` pages by line.
   async usage(file) {
-    let r = this.usages.get(file) ?? { next: 1, u: null };
+    let r = this.usages.get(file) ?? await this.tail(file);
     for (;;) {
-      const got = await hc(["file", "read", file, "--json", "--offset", String(r.next), "--limit", "2000"]);
+      const got = await hc(["file", "read", file, "--json", "--offset", String(r.next), "--limit", String(PAGE)]);
       // A failed read puts its JSON error on stderr.
       const out = JSON.parse((got.code === 0 ? got.stdout : got.stderr) || "{}");
       if (out.error) {
@@ -298,14 +359,52 @@ export default class Agents extends View {
     return r.u;
   }
 
-  // One probe per distinct setup (Claude binary, folder, --settings, model), shared by every
-  // session on it and kept until the mod reloads. A failed probe leaves the % as "?".
-  windowFor(argv, cwd, model) {
-    const own = argv?.[0] && /^claude(\.exe)?$/i.test(argv[0].split(/[\\/]/).pop()) ? argv[0] : "claude";
-    const settings = settingsArg(argv);
-    const key = [own, cwd, settings, model].join("\u0000");
-    if (!this.windows.has(key)) this.windows.set(key, probeWindow(own, cwd, settings, model).catch(() => null));
-    return this.windows.get(key);
+  // A first look at a transcript: only the newest usage and the newest cache write's lifetime
+  // matter, so read pages backwards from the end until both are found, not the whole history
+  // (a resumed session's runs to tens of MB, and every restart looked at each one again).
+  async tail(file) {
+    const head = await readLines(file, 1, 1);
+    if (!head) return { next: 1, u: null }; // no transcript yet: read forward from the start later
+    const total = head.lines;
+    let start = Math.max(1, total - PAGE + 1), end = total, next = null, u = null;
+    while (end >= 1) {
+      const out = await readLines(file, start, end - start + 1);
+      if (!out) return { next: 1, u: null }; // rewritten meanwhile: the forward read starts over
+      const text = out.text ?? "";
+      // The newest page may end mid-write: its torn line is read again next time.
+      const complete = next == null && !text.endsWith("\n") ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
+      next ??= start + complete.split("\n").length - 1;
+      const found = readUsage(complete);
+      if (!u) u = found;
+      else if (found?.ttl != null) u.ttl = found.ttl;
+      if (u?.ttl != null || start === 1) break;
+      end = start - 1;
+      start = Math.max(1, end - PAGE + 1);
+    }
+    return { next, u };
+  }
+
+  // One probe per setup (Claude binary, folder, --settings, model) and settings fingerprint, shared
+  // by every session on it (see PROBE_DELAY_MS). Resolves with the probed size, or null when it
+  // failed: the caller then keeps the last known one.
+  windowFor(setup, fp, cwd, model, cx) {
+    const once = `${setup.key}\u0000${fp}`;
+    if (!this.windows.has(once)) {
+      this.windows.set(once, (async () => {
+        await cx.sleep(PROBE_DELAY_MS);
+        const probe = this.probes.then(() => probeWindow(setup.own, cwd, setup.settings, model).catch(() => null));
+        this.probes = probe;
+        const size = await probe;
+        if (size) {
+          delete this.sizes[setup.key]; // newest last, so the cap drops the stalest
+          this.sizes[setup.key] = { size, fp, at: Date.now() };
+          for (const k of Object.keys(this.sizes).slice(0, -MAX_SIZES)) delete this.sizes[k];
+          localStorage.setItem(SIZES, JSON.stringify(this.sizes));
+        }
+        return size;
+      })().catch(() => null));
+    }
+    return this.windows.get(once);
   }
 
   async ended(k, pid) {
