@@ -177,6 +177,9 @@ export default class Radar extends View {
     const prs = s?.list ?? [];
     const pipes = s?.pipelines ?? [];
     const issues = s?.jira ?? [];
+    const recent = s?.recent ?? [];
+    // Folded unless opened; per copy, so it survives a reload of the tab.
+    const recentOpen = localStorage.getItem("recentOpen") === "1";
     return v_flex().size_full().bg(t.background).text_color(t.foreground)
       .child(h_flex().px(12).py(10).gap(10).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(15).font_semibold().child("Radar"))
@@ -197,10 +200,21 @@ export default class Radar extends View {
               cell(64, `#${p.number}`, t.muted),
               div().flex_1().min_w(0).truncate().child(p.title),
               cell(130, p.at), cell(130, p.next, t.muted),
-              cell(150, p.status, red ? t.blocked : t.muted),
+              cell(150, p.status, red ? t.blocked : p.colour === "done" ? t.done : t.muted),
               cell(50, age(p.since), t.dim)]);
           })))
         .when(prs.length === 0 && !!s, (el) => el.child(div().px(12).py(5).text_size(13).text_color(t.dim).child("Nothing on its way: every merged PR reached PROD.")))
+        .when(recent.length > 0, (el) => el
+          .child(h_flex().id("recent-toggle").px(12).pt(14).pb(2).gap(6).items_center().text_size(12).font_semibold().text_color(t.muted)
+            .hover((st) => st.text_color(t.foreground))
+            .on_click((_e, cx) => { localStorage.setItem("recentOpen", recentOpen ? "0" : "1"); cx.notify(); })
+            .child(svg(`mods/workspace-chrome/chevron-${recentOpen ? "down" : "right"}.svg`).size(12))
+            .child(`Reached PROD in the last 7 days (${recent.length})`))
+          .when(recentOpen, (el) => el.children(recent.map((p) => row(`recent-${p.number}`, p.link ?? p.url, [
+            cell(64, `#${p.number}`, t.muted),
+            div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.title),
+            cell(130, p.at, t.done), cell(130, "", t.dim), cell(150, "done", t.done),
+            cell(50, age(p.since), t.dim)])))))
         .child(section(`Jira in progress (${issues.length})`))
         .when(issues.length > 0, (el) => el
           .child(head([cell(100, "Key", t.dim), div().flex_1().min_w(0).child("Title"), cell(90, "Type", t.dim), cell(130, "Status", t.dim)]))
