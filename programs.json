@@ -8,6 +8,12 @@
       "color": "#ffffff",
       "run": ["node", "D:\\mews\\meadow\\apps\\navigator-cli\\src\\nav.ts", "chat"],
       "match": ["nav"]
+    },
+    "radar": {
+      "name": "Radar",
+      "icon": "mods/pipeline-loop/radar.svg",
+      "tint": true,
+      "run": ["pwsh", "-NoProfile", "-Command", "herdr-app do pipeline-loop.show | Out-Null; hc kill $env:HC_TERMINAL_ID"]
     }
   }
 }

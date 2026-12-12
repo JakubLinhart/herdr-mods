@@ -1,0 +1,8 @@
+{
+  "folder": "D:/mews/pipeline-loop",
+  "script": "Invoke-Poll.ps1",
+  "pollMinutes": 5,
+  "timeoutMinutes": 10,
+  "space": "loop",
+  "tab": "Radar"
+}

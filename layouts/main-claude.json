@@ -178,6 +178,19 @@
           }
         },
         {
+          "id": "pipeline-loop-collector",
+          "type": "block",
+          "content": {
+            "mod": "pipeline-loop",
+            "props": {
+              "role": "collector"
+            }
+          },
+          "size": {
+            "px": 0
+          }
+        },
+        {
           "id": "status",
           "type": "block",
           "content": {
